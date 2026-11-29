@@ -86,69 +86,147 @@ function axisStats(values: readonly number[], minVal: number, maxVal: number): A
   return { reversals, travel, midCrossings };
 }
 
-function isSingleStrokeScribble(s: Stroke, charWidth: number, strict = false): boolean {
+function isSingleStrokeScribble(
+  s: Stroke,
+  charWidth: number,
+  lineHeight: number,
+  strict = false,
+): boolean {
   if (s.x.length < 4) {
     return false;
   }
   const b = strokeBounds(s);
   const width = b.maxX - b.minX;
   const height = b.maxY - b.minY;
-  if (!Number.isFinite(width) || width < Math.max(charWidth * 0.8, 10)) {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width < 4) {
     return false;
   }
+
+  const minHorizWidth = Math.max(charWidth * 0.8, 10);
   const xs = axisStats(s.x, b.minX, b.maxX);
-  if (strict) {
-    return xs.reversals >= 4 && xs.midCrossings >= 5 && xs.travel / width >= 3.2;
+  const ys = height >= 6 ? axisStats(s.y, b.minY, b.maxY) : undefined;
+
+  if (width >= minHorizWidth) {
+    if (strict) {
+      if (xs.reversals >= 4 && xs.midCrossings >= 5 && xs.travel / width >= 3.2) {
+        return true;
+      }
+    } else {
+      if (xs.reversals >= 3 && xs.midCrossings >= 4 && xs.travel / width >= 2.8) {
+        return true;
+      }
+      // 3-pass wide horizontal scratch-out; require low height or wide aspect to reject Z/S/8.
+      if (
+        width >= Math.max(charWidth * 1.6, 20) &&
+        xs.reversals >= 2 &&
+        xs.midCrossings >= 3 &&
+        xs.travel / width >= 2.5 &&
+        (height <= Math.max(lineHeight * 0.45, 8) || width >= height * 2.5)
+      ) {
+        return true;
+      }
+      if (
+        ys !== undefined &&
+        xs.reversals >= 3 &&
+        ys.reversals >= 3 &&
+        xs.midCrossings >= 3 &&
+        xs.travel / width >= 2.2 &&
+        ys.travel / height >= 2.2
+      ) {
+        return true;
+      }
+    }
   }
-  if (xs.reversals >= 3 && xs.midCrossings >= 4 && xs.travel / width >= 2.8) {
-    return true;
-  }
-  if (height >= 6) {
-    const ys = axisStats(s.y, b.minY, b.maxY);
-    if (
-      xs.reversals >= 3 &&
-      ys.reversals >= 3 &&
-      xs.midCrossings >= 3 &&
-      xs.travel / width >= 2.2 &&
-      ys.travel / height >= 2.2
+
+  const minVertHeight = Math.max(lineHeight * 0.45, 10);
+  if (ys !== undefined && height >= minVertHeight) {
+    const maxStepWidth = Math.max(charWidth * 1.5, 18);
+    if (strict) {
+      if (
+        ys.reversals >= 6 &&
+        ys.midCrossings >= 7 &&
+        ys.travel / height >= 5.5 &&
+        width / ys.reversals <= maxStepWidth
+      ) {
+        return true;
+      }
+    } else if (
+      ys.reversals >= 5 &&
+      ys.midCrossings >= 6 &&
+      ys.travel / height >= 4.5 &&
+      width / ys.reversals <= maxStepWidth
     ) {
       return true;
     }
   }
+
   return false;
+}
+
+function hasSufficientHorizontalOverlap(bs: readonly InkBounds[]): boolean {
+  for (let i = 0; i < bs.length; i++) {
+    const a = bs[i];
+    const wa = a.maxX - a.minX;
+    let matched = false;
+    for (let j = 0; j < bs.length; j++) {
+      if (i === j) {
+        continue;
+      }
+      const b = bs[j];
+      const wb = b.maxX - b.minX;
+      const overlap = Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX);
+      const narrower = Math.min(wa, wb);
+      if (narrower > 0 && overlap / narrower >= 0.5) {
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** True when `strokes` look like an Apple-style scratch-out gesture rather than written text. */
 export function isScribbleGesture(strokes: readonly Stroke[], bounds: InkBounds, metrics: PlacementMetrics): boolean {
-  if (strokes.length === 0 || strokes.length > 2) {
+  if (strokes.length === 0 || strokes.length > 3) {
     return false;
   }
   const width = bounds.maxX - bounds.minX;
   if (!Number.isFinite(width) || !Number.isFinite(bounds.minX) || !Number.isFinite(bounds.maxX)) {
     return false;
   }
-  if (width < Math.max(metrics.charWidth * 0.8, 10)) {
+  if (width < 4) {
     return false;
   }
+  for (const s of strokes) {
+    if (isSingleStrokeScribble(s, metrics.charWidth, metrics.lineHeight)) {
+      return true;
+    }
+  }
   if (strokes.length === 1) {
-    return isSingleStrokeScribble(strokes[0], metrics.charWidth);
+    return false;
   }
-  if (isSingleStrokeScribble(strokes[0], metrics.charWidth) || isSingleStrokeScribble(strokes[1], metrics.charWidth)) {
-    return true;
-  }
-  const b0 = strokeBounds(strokes[0]);
-  const b1 = strokeBounds(strokes[1]);
-  const overlap = Math.min(b0.maxX, b1.maxX) - Math.max(b0.minX, b1.minX);
-  const narrower = Math.min(b0.maxX - b0.minX, b1.maxX - b1.minX);
-  if (narrower <= 0 || overlap / narrower < 0.5) {
+  const bs = strokes.map(strokeBounds);
+  if (!hasSufficientHorizontalOverlap(bs)) {
     return false;
   }
   const combined: Stroke = {
-    x: [...strokes[0].x, ...strokes[1].x],
-    y: [...strokes[0].y, ...strokes[1].y],
-    t: [...strokes[0].t, ...strokes[1].t],
+    x: strokes.flatMap((s) => [...s.x]),
+    y: strokes.flatMap((s) => [...s.y]),
+    t: strokes.flatMap((s) => [...s.t]),
   };
-  return isSingleStrokeScribble(combined, metrics.charWidth, true);
+  if (!isSingleStrokeScribble(combined, metrics.charWidth, metrics.lineHeight, true)) {
+    return false;
+  }
+  let inStrokeXRev = 0;
+  let inStrokeYRev = 0;
+  for (let i = 0; i < strokes.length; i++) {
+    inStrokeXRev += axisStats(strokes[i].x, bs[i].minX, bs[i].maxX).reversals;
+    inStrokeYRev += axisStats(strokes[i].y, bs[i].minY, bs[i].maxY).reversals;
+  }
+  return inStrokeXRev >= 2 || inStrokeYRev >= 2;
 }
 
 function charSpanForColumns(

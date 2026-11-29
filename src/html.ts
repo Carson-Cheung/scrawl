@@ -43,6 +43,8 @@ export const WRITE_ON_FILE_BODY = `
   <button id="undo" type="button" title="Undo (Ctrl+Z)">Undo</button>
   <button id="redo" type="button" title="Redo (Ctrl+Y)">Redo</button>
   <button id="clear" type="button">Clear</button>
+  <button id="newline" type="button" title="Insert new line at cursor (Enter / double right-click)">Enter</button>
+  <button id="backspace" type="button" title="Delete character before cursor">Bksp</button>
   <button id="turbo" type="button" aria-pressed="false">Turbo</button>
   <span id="zoom-controls" class="zoom-group" aria-label="Zoom">
     <button id="zoom-out" type="button" title="Zoom out (Ctrl+-)">-</button>

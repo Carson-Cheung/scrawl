@@ -162,158 +162,19 @@ export function planInsertion(
   return { line, character: text.length, prefix: wantsSpace ? ' ' : '' };
 }
 
-const PERCENT_COMMENT_LANGS = new Set(['prolog', 'latex', 'tex', 'bibtex', 'matlab', 'erlang']);
-const HASH_COMMENT_LANGS = new Set([
-  'python',
-  'ruby',
-  'shellscript',
-  'bash',
-  'sh',
-  'powershell',
-  'yaml',
-  'toml',
-  'perl',
-  'r',
-  'makefile',
-  'dockerfile',
-  'coffeescript',
-  'elixir',
-]);
-const DASH_COMMENT_LANGS = new Set(['sql', 'haskell', 'lua', 'elm', 'ada', 'plsql']);
-const SLASH_COMMENT_LANGS = new Set([
-  'javascript',
-  'typescript',
-  'javascriptreact',
-  'typescriptreact',
-  'java',
-  'c',
-  'cpp',
-  'csharp',
-  'go',
-  'rust',
-  'swift',
-  'kotlin',
-  'dart',
-  'php',
-  'scala',
-  'jsonc',
-  'css',
-  'scss',
-  'less',
-]);
-const DIRECTIVE_HASH = /^#(?:include|define|ifdef|ifndef|if|else|elif|endif|pragma|region|endregion)\b/;
-
-export interface BlankLineContext {
-  character?: number;
-  inserted?: string;
-  languageId?: string;
-}
-
-function isPercentCommentStart(prefixBeforeMark: string, lang: string): boolean {
-  if (PERCENT_COMMENT_LANGS.has(lang)) {
-    return true;
+/** Resolves a grid `(line, column)` cell into a valid document `(line, character)` position. */
+export function resolveCaretPosition(
+  line: number,
+  column: number,
+  lines: readonly string[],
+  tabSize: number,
+): { line: number; character: number } {
+  if (lines.length === 0) {
+    return { line: 0, character: 0 };
   }
-  return !SLASH_COMMENT_LANGS.has(lang) && !/[A-Za-z0-9_)\]]\s*$/.test(prefixBeforeMark);
-}
-
-function isHashCommentStart(prefixBeforeMark: string, fromMark: string, lang: string): boolean {
-  if (HASH_COMMENT_LANGS.has(lang)) {
-    return true;
-  }
-  if (SLASH_COMMENT_LANGS.has(lang) || DIRECTIVE_HASH.test(fromMark)) {
-    return false;
-  }
-  return prefixBeforeMark.length === 0 || /\s$/.test(prefixBeforeMark);
-}
-
-function isDashCommentStart(fromMark: string, lang: string): boolean {
-  if (DASH_COMMENT_LANGS.has(lang)) {
-    return true;
-  }
-  return !SLASH_COMMENT_LANGS.has(lang) && (fromMark.length === 2 || /\s/.test(fromMark[2]));
-}
-
-/** True when inserting `inserted` at `character` sits inside or starts a line/block comment. */
-export function isCommentEdit(lineText: string, character: number, inserted: string, languageId?: string): boolean {
-  const lang = (languageId ?? '').toLowerCase();
-  const pos = Math.max(0, Math.min(character, lineText.length));
-  const before = lineText.slice(0, pos);
-  let quote = '';
-  let inBlockComment = false;
-
-  for (let i = 0; i < before.length; i++) {
-    const ch = before[i];
-    if (inBlockComment) {
-      if (ch === '*' && before[i + 1] === '/') {
-        inBlockComment = false;
-        i++;
-      }
-      continue;
-    }
-    if (quote) {
-      if (ch === '\\') {
-        i++;
-      } else if (ch === quote) {
-        quote = '';
-      }
-      continue;
-    }
-    if (ch === '"' || ch === "'" || ch === '`') {
-      quote = ch;
-      continue;
-    }
-    if (ch === '/' && before[i + 1] === '/') {
-      return true;
-    }
-    if (ch === '/' && before[i + 1] === '*') {
-      inBlockComment = true;
-      i++;
-      continue;
-    }
-    if (ch === '%' && isPercentCommentStart(before.slice(0, i), lang)) {
-      return true;
-    }
-    if (ch === '#' && isHashCommentStart(before.slice(0, i), before.slice(i), lang)) {
-      return true;
-    }
-    if (ch === '-' && before[i + 1] === '-' && isDashCommentStart(before.slice(i), lang)) {
-      return true;
-    }
-  }
-
-  if (inBlockComment || quote) {
-    return inBlockComment;
-  }
-
-  const trimmed = inserted.trimStart();
-  if (trimmed.startsWith('//') || trimmed.startsWith('/*')) {
-    return true;
-  }
-  if (trimmed.startsWith('%')) {
-    return isPercentCommentStart(before, lang);
-  }
-  if (trimmed.startsWith('#')) {
-    return HASH_COMMENT_LANGS.has(lang) || (!SLASH_COMMENT_LANGS.has(lang) && !DIRECTIVE_HASH.test(trimmed));
-  }
-  if (trimmed.startsWith('--')) {
-    return isDashCommentStart(trimmed, lang);
-  }
-  return false;
-}
-
-/** True when editing `targetLine` should open one blank line underneath it so there is room to keep writing. */
-export function needsBlankLineBelow(targetLine: number, lines: readonly string[], context?: BlankLineContext): boolean {
-  const line = Math.floor(targetLine);
-  if (!Number.isFinite(line) || line < 0 || line >= lines.length) {
-    return false;
-  }
-  if (line !== lines.length - 1 && lines[line + 1].trim() === '') {
-    return false;
-  }
-  if (context && isCommentEdit(lines[line], context.character ?? lines[line].length, context.inserted ?? '', context.languageId)) {
-    return false;
-  }
-  return true;
+  const targetLine = Math.min(Math.max(0, Math.floor(Number.isFinite(line) ? line : 0)), lines.length - 1);
+  const targetCol = Math.max(0, Math.round(Number.isFinite(column) ? column : 0));
+  return { line: targetLine, character: charAtColumn(lines[targetLine], targetCol, tabSize) };
 }
 
 /** A content change reported by the editor, in pre-change coordinates. */

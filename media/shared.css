@@ -123,6 +123,40 @@ body.file {
   position: relative;
   flex: 1;
   min-height: 0;
+  --scrawl-edge-left: inset 0 0 0 0 transparent;
+  --scrawl-edge-right: inset 0 0 0 0 transparent;
+  --scrawl-edge-top: inset 0 0 0 0 transparent;
+  --scrawl-edge-bottom: inset 0 0 0 0 transparent;
+}
+
+#stage::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  box-shadow:
+    var(--scrawl-edge-left),
+    var(--scrawl-edge-right),
+    var(--scrawl-edge-top),
+    var(--scrawl-edge-bottom);
+  transition: box-shadow 120ms ease;
+}
+
+#stage.edge-left {
+  --scrawl-edge-left: inset 14px 0 14px -10px color-mix(in srgb, var(--vscode-focusBorder, #007fd4) 38%, transparent);
+}
+
+#stage.edge-right {
+  --scrawl-edge-right: inset -14px 0 14px -10px color-mix(in srgb, var(--vscode-focusBorder, #007fd4) 38%, transparent);
+}
+
+#stage.edge-top {
+  --scrawl-edge-top: inset 0 14px 14px -10px color-mix(in srgb, var(--vscode-focusBorder, #007fd4) 38%, transparent);
+}
+
+#stage.edge-bottom {
+  --scrawl-edge-bottom: inset 0 -14px 14px -10px color-mix(in srgb, var(--vscode-focusBorder, #007fd4) 38%, transparent);
 }
 
 #scroller {
@@ -174,8 +208,9 @@ body.file {
   position: absolute;
   width: 2px;
   margin-left: -1px;
+  border-radius: 1px;
   background: var(--vscode-editorCursor-foreground, var(--vscode-editor-foreground));
-  opacity: 0.45;
+  opacity: 0.9;
   pointer-events: none;
 }
 
@@ -183,6 +218,10 @@ body.file {
   position: absolute;
   left: 0;
   top: 0;
+}
+
+#ink.panning {
+  cursor: grabbing;
 }
 
 #chooser {

@@ -15,6 +15,9 @@
   const engineEl = document.getElementById('engine');
   const caretEl = document.getElementById('caret');
   const inkCanvas = document.getElementById('ink');
+  const toastEl = document.getElementById('toast');
+  const newlineBtn = document.getElementById('newline');
+  const backspaceBtn = document.getElementById('backspace');
   const zoomOutBtn = document.getElementById('zoom-out');
   const zoomResetBtn = document.getElementById('zoom-reset');
   const zoomInBtn = document.getElementById('zoom-in');
@@ -23,6 +26,14 @@
   const MIN_ZOOM = 0.75;
   const MAX_ZOOM = 4;
   const ZOOM_STEP = 0.25;
+  const EDGE_X = 44;
+  const EDGE_Y = 38;
+  const HOVER_SCROLL_DELAY_MS = 320;
+  const EDGE_MIN_SPEED = 180;
+  const EDGE_MAX_SPEED = 560;
+  const PAN_DRAG_THRESHOLD = 5;
+  const DOUBLE_TAP_MS = 350;
+  const DOUBLE_TAP_DIST = 12;
   let delay = 800;
   let lineHeight = 19;
   let zoom = 1.5;
@@ -34,6 +45,19 @@
   let guardUntil = 0;
   let lastSentLine = -1;
   let scrollFrame = 0;
+  let edgeDirX = 0;
+  let edgeDirY = 0;
+  let edgeProxX = 0;
+  let edgeProxY = 0;
+  let edgeDwellTimer = 0;
+  let edgeScrolling = false;
+  let edgeRaf = 0;
+  let edgeLastTime = 0;
+  let panPointer = null;
+  let panning = false;
+  let lastRightTap = null;
+  let suppressNextFollow = false;
+  let deleteToastTimer = 0;
   // One element per document line, so an edit only rebuilds the lines it touched.
   let lineNodes = [];
   let lineKeys = [];
@@ -48,11 +72,92 @@
   const setTurbo = ScrawlInk.setupTurbo(document.getElementById('turbo'), vscode);
   ScrawlInk.reportInputFocus(vscode);
   const toast = ScrawlInk.createToast(
-    document.getElementById('toast'),
+    toastEl,
     (from, to) => vscode.postMessage({ type: 'replaceInsert', from, to }),
     positionToast,
   );
   let toastBounds = null;
+
+  function hideToast() {
+    clearTimeout(deleteToastTimer);
+    deleteToastTimer = 0;
+    toast.hide();
+  }
+
+  function updateEdgeClasses(dirX, dirY) {
+    stage.classList.toggle('edge-left', dirX < 0);
+    stage.classList.toggle('edge-right', dirX > 0);
+    stage.classList.toggle('edge-top', dirY < 0);
+    stage.classList.toggle('edge-bottom', dirY > 0);
+  }
+
+  function stopEdgeScroll() {
+    clearTimeout(edgeDwellTimer);
+    edgeDwellTimer = 0;
+    edgeScrolling = false;
+    if (edgeRaf) {
+      cancelAnimationFrame(edgeRaf);
+      edgeRaf = 0;
+    }
+    edgeDirX = 0;
+    edgeDirY = 0;
+    edgeProxX = 0;
+    edgeProxY = 0;
+    updateEdgeClasses(0, 0);
+  }
+
+  function stepEdgeScroll(now) {
+    const dt = Math.min(0.05, Math.max(0, (now - edgeLastTime) / 1000));
+    edgeLastTime = now;
+    if (!edgeScrolling || ink.isDrawing() || panning || !chooser.hidden) {
+      stopEdgeScroll();
+      return;
+    }
+    const maxX = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
+    const maxY = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    const speedX = EDGE_MIN_SPEED + (EDGE_MAX_SPEED - EDGE_MIN_SPEED) * edgeProxX * edgeProxX;
+    const speedY = EDGE_MIN_SPEED + (EDGE_MAX_SPEED - EDGE_MIN_SPEED) * edgeProxY * edgeProxY;
+    const canX = (edgeDirX < 0 && scroller.scrollLeft > 0) || (edgeDirX > 0 && scroller.scrollLeft < maxX - 1);
+    const canY = (edgeDirY < 0 && scroller.scrollTop > 0) || (edgeDirY > 0 && scroller.scrollTop < maxY - 1);
+    if (!canX && !canY) {
+      stopEdgeScroll();
+      return;
+    }
+    if (canX) {
+      scroller.scrollLeft = edgeDirX < 0
+        ? Math.max(0, scroller.scrollLeft - speedX * dt)
+        : Math.min(maxX, scroller.scrollLeft + speedX * dt);
+    }
+    if (canY) {
+      scroller.scrollTop = edgeDirY < 0
+        ? Math.max(0, scroller.scrollTop - speedY * dt)
+        : Math.min(maxY, scroller.scrollTop + speedY * dt);
+    }
+    const nextCanX = (edgeDirX < 0 && scroller.scrollLeft > 0) || (edgeDirX > 0 && scroller.scrollLeft < maxX - 1);
+    const nextCanY = (edgeDirY < 0 && scroller.scrollTop > 0) || (edgeDirY > 0 && scroller.scrollTop < maxY - 1);
+    if (!nextCanX && !nextCanY) {
+      stopEdgeScroll();
+      return;
+    }
+    updateEdgeClasses(nextCanX ? edgeDirX : 0, nextCanY ? edgeDirY : 0);
+    edgeRaf = requestAnimationFrame(stepEdgeScroll);
+  }
+
+  function contentPointFromEvent(e) {
+    const rect = scroller.getBoundingClientRect();
+    return {
+      x: e.clientX - rect.left + scroller.scrollLeft,
+      y: e.clientY - rect.top + scroller.scrollTop,
+    };
+  }
+
+  function cellFromPoint(pt) {
+    const m = metrics();
+    return {
+      line: m.lineHeight > 0 ? Math.max(0, Math.floor((pt.y - m.paddingTop) / m.lineHeight)) : 0,
+      column: m.charWidth > 0 ? Math.max(0, Math.round((pt.x - m.textLeft) / m.charWidth)) : 0,
+    };
+  }
 
   const ACTIVITY_THROTTLE_MS = 1000;
   let lastActivity = 0;
@@ -67,19 +172,15 @@
   }
 
   const ink = ScrawlInk.createInk(document.getElementById('ink'), {
-    toContent(e) {
-      const rect = scroller.getBoundingClientRect();
-      return {
-        x: e.clientX - rect.left + scroller.scrollLeft,
-        y: e.clientY - rect.top + scroller.scrollTop,
-      };
-    },
+    toContent: contentPointFromEvent,
     getScroll: () => ({ x: scroller.scrollLeft, y: scroller.scrollTop }),
     onStrokeStart() {
+      stopEdgeScroll();
+      suppressNextFollow = false;
       clearTimeout(timer);
       requestId++;
       hideChooser();
-      toast.hide();
+      hideToast();
       setStatus('');
       reportActivity(true, true);
     },
@@ -89,11 +190,147 @@
     },
   });
 
-  inkCanvas.addEventListener('pointermove', () => {
+  inkCanvas.addEventListener('pointerdown', (e) => {
+    stopEdgeScroll();
+    if ((e.button !== 2 && e.button !== 1) || ink.isDrawing() || panPointer !== null) {
+      return;
+    }
+    e.preventDefault();
+    inkCanvas.setPointerCapture(e.pointerId);
+    panPointer = {
+      id: e.pointerId,
+      button: e.button,
+      startX: e.clientX,
+      startY: e.clientY,
+      startScrollLeft: scroller.scrollLeft,
+      startScrollTop: scroller.scrollTop,
+      moved: false,
+    };
+  });
+
+  inkCanvas.addEventListener('pointermove', (e) => {
+    if (panPointer && e.pointerId === panPointer.id) {
+      const dx = e.clientX - panPointer.startX;
+      const dy = e.clientY - panPointer.startY;
+      if (!panPointer.moved && Math.hypot(dx, dy) > PAN_DRAG_THRESHOLD) {
+        panPointer.moved = true;
+        panning = true;
+        inkCanvas.classList.add('panning');
+        hideToast();
+      }
+      if (panPointer.moved) {
+        scroller.scrollLeft = Math.max(0, panPointer.startScrollLeft - dx);
+        scroller.scrollTop = Math.max(0, panPointer.startScrollTop - dy);
+        ink.redraw();
+        positionChooser();
+        positionToast();
+      }
+      return;
+    }
     if (ink.isDrawing()) {
       reportActivity(true, false);
+      stopEdgeScroll();
+      return;
+    }
+    if (panning || !chooser.hidden || e.buttons !== 0) {
+      stopEdgeScroll();
+      return;
+    }
+    const rect = scroller.getBoundingClientRect();
+    const lx = e.clientX - rect.left;
+    const ly = e.clientY - rect.top;
+    const width = scroller.clientWidth || rect.width;
+    const height = scroller.clientHeight || rect.height;
+    const canLeft = scroller.scrollLeft > 0;
+    const canRight = scroller.scrollLeft < Math.max(0, scroller.scrollWidth - scroller.clientWidth) - 1;
+    const canTop = scroller.scrollTop > 0;
+    const canBottom = scroller.scrollTop < Math.max(0, scroller.scrollHeight - scroller.clientHeight) - 1;
+
+    let dirX = 0;
+    let proxX = 0;
+    if (lx < EDGE_X && canLeft) {
+      dirX = -1;
+      proxX = Math.max(0, Math.min(1, (EDGE_X - lx) / EDGE_X));
+    } else if (width - lx < EDGE_X && canRight) {
+      dirX = 1;
+      proxX = Math.max(0, Math.min(1, (EDGE_X - (width - lx)) / EDGE_X));
+    }
+
+    let dirY = 0;
+    let proxY = 0;
+    if (ly < EDGE_Y && canTop) {
+      dirY = -1;
+      proxY = Math.max(0, Math.min(1, (EDGE_Y - ly) / EDGE_Y));
+    } else if (height - ly < EDGE_Y && canBottom) {
+      dirY = 1;
+      proxY = Math.max(0, Math.min(1, (EDGE_Y - (height - ly)) / EDGE_Y));
+    }
+
+    if (dirX === 0 && dirY === 0) {
+      stopEdgeScroll();
+      return;
+    }
+
+    edgeDirX = dirX;
+    edgeDirY = dirY;
+    edgeProxX = proxX;
+    edgeProxY = proxY;
+    if (edgeScrolling) {
+      updateEdgeClasses(dirX, dirY);
+    } else if (!edgeDwellTimer) {
+      edgeDwellTimer = setTimeout(() => {
+        edgeDwellTimer = 0;
+        if (!ink.isDrawing() && !panning && chooser.hidden && (edgeDirX !== 0 || edgeDirY !== 0)) {
+          edgeScrolling = true;
+          updateEdgeClasses(edgeDirX, edgeDirY);
+          edgeLastTime = performance.now();
+          edgeRaf = requestAnimationFrame(stepEdgeScroll);
+        }
+      }, HOVER_SCROLL_DELAY_MS);
     }
   });
+
+  function finishPan(e, isUp) {
+    if (!panPointer || e.pointerId !== panPointer.id) {
+      return;
+    }
+    const state = panPointer;
+    panPointer = null;
+    panning = false;
+    inkCanvas.classList.remove('panning');
+    try {
+      if (inkCanvas.hasPointerCapture(e.pointerId)) {
+        inkCanvas.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore if pointer capture is already released.
+    }
+    if (!isUp || state.button !== 2 || state.moved) {
+      return;
+    }
+    const { line, column } = cellFromPoint(contentPointFromEvent(e));
+    hideChooser();
+    hideToast();
+    const now = Date.now();
+    if (
+      lastRightTap &&
+      now - lastRightTap.time <= DOUBLE_TAP_MS &&
+      Math.hypot(e.clientX - lastRightTap.clientX, e.clientY - lastRightTap.clientY) <= DOUBLE_TAP_DIST
+    ) {
+      lastRightTap = null;
+      suppressNextFollow = false;
+      vscode.postMessage({ type: 'newlineAt', line, column });
+    } else {
+      lastRightTap = { time: now, clientX: e.clientX, clientY: e.clientY };
+      suppressNextFollow = true;
+      vscode.postMessage({ type: 'setCaret', line, column });
+    }
+  }
+
+  inkCanvas.addEventListener('pointerup', (e) => finishPan(e, true));
+  inkCanvas.addEventListener('pointercancel', (e) => finishPan(e, false));
+  inkCanvas.addEventListener('pointerleave', stopEdgeScroll);
+  window.addEventListener('blur', stopEdgeScroll);
 
   function setStatus(message, isError) {
     statusEl.textContent = message;
@@ -155,7 +392,7 @@
 
   function positionToast() {
     if (toast.isVisible() && toastBounds) {
-      placeNear(document.getElementById('toast'), toastBounds);
+      placeNear(toastEl, toastBounds);
     }
   }
 
@@ -468,9 +705,15 @@
     const caretKey = caret ? caret.line + ':' + caret.column : '';
     if (!caret) {
       lastCaretKey = '';
+      suppressNextFollow = false;
     } else if (caretKey !== lastCaretKey && !ink.isDrawing() && ink.isEmpty()) {
-      followCaret();
-      lastCaretKey = caretKey;
+      if (suppressNextFollow) {
+        suppressNextFollow = false;
+        lastCaretKey = caretKey;
+      } else {
+        followCaret();
+        lastCaretKey = caretKey;
+      }
     }
     positionChooser();
     positionToast();
@@ -480,7 +723,32 @@
   function showInserted(message) {
     toastBounds = ink.bounds();
     resetInk();
+    hideToast();
     toast.show(message.text, message.alternatives || []);
+  }
+
+  function showDeleted(message) {
+    toastBounds = ink.bounds();
+    resetInk();
+    hideToast();
+    const label = document.createElement('span');
+    label.className = 'label';
+    label.textContent = 'Deleted: ';
+    const value = document.createElement('code');
+    value.textContent = message.text || 'text';
+    const undoBtn = document.createElement('button');
+    undoBtn.type = 'button';
+    undoBtn.className = 'chip';
+    undoBtn.title = 'Undo delete';
+    undoBtn.textContent = 'Undo';
+    undoBtn.addEventListener('click', () => {
+      hideToast();
+      vscode.postMessage({ type: 'undoInsert' });
+    });
+    toastEl.append(label, value, undoBtn);
+    toastEl.hidden = false;
+    positionToast();
+    deleteToastTimer = setTimeout(hideToast, 4000);
   }
 
   function applyEditorScroll(line) {
@@ -515,6 +783,11 @@
         return;
       }
       const factor = e.deltaMode === 1 ? lineHeight : e.deltaMode === 2 ? scroller.clientHeight : 1;
+      if (e.shiftKey && e.deltaX === 0 && e.deltaY !== 0) {
+        e.preventDefault();
+        scroller.scrollBy(e.deltaY * factor, 0);
+        return;
+      }
       scroller.scrollBy(e.deltaX * factor, e.deltaY * factor);
     },
     { passive: false },
@@ -531,6 +804,18 @@
   document.getElementById('undo').addEventListener('click', undo);
   document.getElementById('redo').addEventListener('click', redo);
   document.getElementById('clear').addEventListener('click', resetInk);
+  newlineBtn.addEventListener('click', () => {
+    suppressNextFollow = false;
+    hideToast();
+    vscode.postMessage({ type: 'newline' });
+    newlineBtn.blur();
+  });
+  backspaceBtn.addEventListener('click', () => {
+    suppressNextFollow = false;
+    hideToast();
+    vscode.postMessage({ type: 'backspace' });
+    backspaceBtn.blur();
+  });
   zoomOutBtn.addEventListener('click', () => {
     setZoom(zoom - ZOOM_STEP, true);
     zoomOutBtn.blur();
@@ -606,7 +891,8 @@
       e.target.tagName !== 'INPUT'
     ) {
       e.preventDefault();
-      toast.hide();
+      suppressNextFollow = false;
+      hideToast();
       vscode.postMessage({ type: 'newline' });
     }
   });
@@ -634,7 +920,7 @@
         break;
       case 'deleted':
         if (message.requestId === requestId) {
-          resetInk();
+          showDeleted(message);
           setStatus(message.text ? 'Deleted: ' + message.text : 'Deleted', false);
         }
         break;

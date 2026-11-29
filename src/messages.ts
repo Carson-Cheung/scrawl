@@ -27,6 +27,9 @@ export type FileWebviewMessage =
   | { type: 'undoInsert' }
   | { type: 'redoInsert' }
   | { type: 'newline' }
+  | { type: 'setCaret'; line: number; column: number }
+  | { type: 'newlineAt'; line: number; column: number }
+  | { type: 'backspace' }
   | { type: 'replaceInsert'; from: string; to: string }
   | { type: 'toggleTurbo' }
   | { type: 'setZoom'; zoom: number }

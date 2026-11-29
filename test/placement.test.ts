@@ -8,9 +8,9 @@ import {
   IndentStyle,
   MAX_ZOOM,
   MIN_ZOOM,
-  needsBlankLineBelow,
   placeInk,
   planInsertion,
+  resolveCaretPosition,
   resolveLineHeight,
   shiftOffset,
   visualWidth,
@@ -195,89 +195,14 @@ test('clampZoom defaults non-finite values, clamps bounds, and rounds', () => {
   assert.equal(clampZoom(2), 2);
 });
 
-test('needsBlankLineBelow opens space only when editing an existing line whose next line is occupied or EOF', () => {
-  assert.equal(needsBlankLineBelow(0, ['int a = 1;', 'int b = 2;']), true);
-  assert.equal(needsBlankLineBelow(0, ['int a = 1;', '']), false);
-  assert.equal(needsBlankLineBelow(0, ['int a = 1;', '   ']), false);
-  assert.equal(needsBlankLineBelow(1, ['int a = 1;', 'int b = 2;']), true);
-  assert.equal(needsBlankLineBelow(2, ['int a = 1;', 'int b = 2;']), false);
-  assert.equal(needsBlankLineBelow(-1, ['int a = 1;']), false);
-});
-
-test('needsBlankLineBelow skips adding a blank line when adding or editing comments', () => {
-  // Prolog / plain-text % comments (starting or continuing a comment)
-  assert.equal(
-    needsBlankLineBelow(0, ['capacity(C, OldCap, S),', 'Cap is OldCap - 1.'], {
-      character: 23,
-      inserted: '% find old cap',
-      languageId: 'prolog',
-    }),
-    false,
-  );
-  assert.equal(
-    needsBlankLineBelow(0, ['capacity(C, OldCap, S),', 'Cap is OldCap - 1.'], {
-      character: 23,
-      inserted: '% find old cap',
-    }),
-    false,
-  );
-  assert.equal(
-    needsBlankLineBelow(0, ['capacity(C, OldCap, S), % find', 'Cap is OldCap - 1.'], {
-      character: 30,
-      inserted: 'old cap',
-      languageId: 'prolog',
-    }),
-    false,
-  );
-  assert.equal(
-    needsBlankLineBelow(0, ['Cap is OldCap - 1. %', 'next().'], {
-      character: 20,
-      inserted: 'update Cap',
-    }),
-    false,
-  );
-
-  // Slash, block, hash, and dash comments
-  assert.equal(
-    needsBlankLineBelow(0, ['let x = 1;', 'let y = 2;'], { character: 10, inserted: '// note', languageId: 'typescript' }),
-    false,
-  );
-  assert.equal(
-    needsBlankLineBelow(0, ['let x = 1; //', 'let y = 2;'], { character: 13, inserted: 'more', languageId: 'typescript' }),
-    false,
-  );
-  assert.equal(
-    needsBlankLineBelow(0, ['let x = 1; /*', 'let y = 2;'], { character: 13, inserted: 'note', languageId: 'typescript' }),
-    false,
-  );
-  assert.equal(
-    needsBlankLineBelow(0, ['x = 1', 'y = 2'], { character: 5, inserted: '# note', languageId: 'python' }),
-    false,
-  );
-  assert.equal(
-    needsBlankLineBelow(0, ['SELECT 1', 'FROM dual'], { character: 8, inserted: '-- note', languageId: 'sql' }),
-    false,
-  );
-
-  // Non-comment code edits (modulo, decrement, and code outside closed strings/block comments) still open a line
-  assert.equal(
-    needsBlankLineBelow(0, ['int x = a', 'int y = 2;'], { character: 9, inserted: '% 2', languageId: 'java' }),
-    true,
-  );
-  assert.equal(
-    needsBlankLineBelow(0, ['let x = i', 'let y = 2;'], { character: 9, inserted: '--', languageId: 'javascript' }),
-    true,
-  );
-  assert.equal(
-    needsBlankLineBelow(0, ['const u = "http://example.com";', 'let y = 2;'], {
-      character: 31,
-      inserted: 'z',
-      languageId: 'typescript',
-    }),
-    true,
-  );
-  assert.equal(
-    needsBlankLineBelow(0, ['/* ok */ int x =', 'int y = 2;'], { character: 16, inserted: '1;', languageId: 'java' }),
-    true,
-  );
+test('resolveCaretPosition maps grid cells to valid document positions', () => {
+  const sample = ['hello world', '\tindented', 'end'];
+  assert.deepEqual(resolveCaretPosition(0, 5, sample, 4), { line: 0, character: 5 });
+  assert.deepEqual(resolveCaretPosition(1, 4, sample, 4), { line: 1, character: 1 });
+  assert.deepEqual(resolveCaretPosition(1, 6, sample, 4), { line: 1, character: 3 });
+  assert.deepEqual(resolveCaretPosition(2, 50, sample, 4), { line: 2, character: 3 });
+  assert.deepEqual(resolveCaretPosition(-3, -2, sample, 4), { line: 0, character: 0 });
+  assert.deepEqual(resolveCaretPosition(99, 2, sample, 4), { line: 2, character: 2 });
+  assert.deepEqual(resolveCaretPosition(0, 3, [], 4), { line: 0, character: 0 });
+  assert.deepEqual(resolveCaretPosition(NaN, Infinity, sample, 4), { line: 0, character: 0 });
 });

@@ -8,7 +8,7 @@ import { HistoryService } from './historyService';
 import type { AppliedEdit, Drawing, UseLearner } from './personal/learner';
 import { WRITE_ON_FILE_BODY, webviewHtml } from './html';
 import { FileHostMessage, FileWebviewMessage, finiteOr, sanitizeStrokes, SyntaxColors } from './messages';
-import { DEFAULT_ZOOM, InsertPlan, needsBlankLineBelow, placeInk, planInsertion, shiftOffset, visualWidth } from './placement';
+import { DEFAULT_ZOOM, InsertPlan, placeInk, planInsertion, resolveCaretPosition, shiftOffset, visualWidth } from './placement';
 import { RecognizerService, PRE_CONTEXT_LENGTH } from './recognizers';
 import { DeletePlan, planScribbleDelete } from './scribble';
 import { SyntaxHighlighter } from './syntax/highlighter';
@@ -219,6 +219,15 @@ class WriteOnFilePanel implements vscode.Disposable {
       case 'newline':
         await this.newline();
         break;
+      case 'setCaret':
+        this.setCaretAt(finiteOr(message.line, 0), finiteOr(message.column, 0));
+        break;
+      case 'newlineAt':
+        await this.newlineAt(finiteOr(message.line, 0), finiteOr(message.column, 0));
+        break;
+      case 'backspace':
+        await this.backspace();
+        break;
       case 'replaceInsert': {
         const from = String(message.from ?? '');
         const to = String(message.to ?? '');
@@ -368,23 +377,7 @@ class WriteOnFilePanel implements vscode.Disposable {
     if (!text) {
       return undefined;
     }
-    const targetLine = Math.max(0, Math.round(line));
-    const targetColumn = Math.max(0, Math.round(column));
-    const lines = this.documentLines();
-    const initialPlan = planInsertion({ line: targetLine, column: targetColumn }, lines, this.eol(), getIndentStyle(this.document), text);
-    if (
-      needsBlankLineBelow(targetLine, lines, {
-        character: initialPlan.character,
-        inserted: text,
-        languageId: this.document.languageId,
-      })
-    ) {
-      const endOfLine = new vscode.Position(targetLine, this.document.lineAt(targetLine).text.length);
-      const room = new vscode.WorkspaceEdit();
-      room.insert(this.document.uri, endOfLine, this.eol());
-      await vscode.workspace.applyEdit(room);
-    }
-    const plan = this.plan(targetLine, targetColumn, text);
+    const plan = this.plan(Math.max(0, Math.round(line)), Math.max(0, Math.round(column)), text);
     return this.insertAt(new vscode.Position(plan.line, plan.character), plan.prefix + text);
   }
 
@@ -406,14 +399,66 @@ class WriteOnFilePanel implements vscode.Disposable {
     this.post({ type: 'error', message: this.errors.report(new Error('Could not edit the document.')) });
   }
 
+  private resolveCaretOffset(line: number, column: number): number {
+    const lines = this.documentLines();
+    const { tabSize } = getEditorFont(this.document);
+    const pos = resolveCaretPosition(line, column, lines, tabSize);
+    return this.document.offsetAt(new vscode.Position(pos.line, pos.character));
+  }
+
+  private setCaretAt(line: number, column: number): void {
+    this.caret = this.resolveCaretOffset(line, column);
+    if (this.renderTimer) {
+      clearTimeout(this.renderTimer);
+      this.renderTimer = undefined;
+    }
+    this.sendRender();
+  }
+
+  private async newlineAt(line: number, column: number): Promise<void> {
+    this.caret = this.resolveCaretOffset(line, column);
+    await this.newline();
+  }
+
   private async newline(): Promise<void> {
     if (this.caret === undefined) {
-      this.post({ type: 'status', message: 'Write something first; Enter then starts a new line after it', error: false });
+      this.post({
+        type: 'status',
+        message: 'Right-click to place the cursor first, or write something before pressing Enter',
+        error: false,
+      });
       return;
     }
     const position = this.document.positionAt(this.caret);
     const indent = /^[ \t]*/.exec(this.document.lineAt(position.line).text)?.[0] ?? '';
     await this.insertAt(position, this.eol() + indent);
+  }
+
+  private async backspace(): Promise<void> {
+    if (this.caret === undefined) {
+      this.post({ type: 'status', message: 'Right-click to place the cursor first', error: false });
+      return;
+    }
+    const pos = this.document.positionAt(this.caret);
+    if (pos.line === 0 && pos.character === 0) {
+      return;
+    }
+    const prevPos =
+      pos.character > 0
+        ? new vscode.Position(pos.line, pos.character - 1)
+        : new vscode.Position(pos.line - 1, this.document.lineAt(pos.line - 1).text.length);
+    const range = new vscode.Range(prevPos, pos);
+    const edit = new vscode.WorkspaceEdit();
+    edit.delete(this.document.uri, range);
+    const record = this.history.prepare(this.document, [{ range, text: '' }]);
+    const prevOffset = this.document.offsetAt(prevPos);
+    if (await vscode.workspace.applyEdit(edit)) {
+      record();
+      this.caret = prevOffset;
+      this.scheduleRender();
+      return;
+    }
+    this.post({ type: 'error', message: this.errors.report(new Error('Could not edit the document.')) });
   }
 
   /** Returns the edit that was applied, or undefined when the editor refused it. */

@@ -226,3 +226,204 @@ test('letters, cursive words, small jitter, and scribbles over blank space do no
   const onBlankLine = horizontalScribble(55, 115, 40);
   assert.equal(planScribbleDelete([onBlankLine], boundsOf([onBlankLine]), metrics, ['int x = 1;', '    '], 4), undefined);
 });
+
+function verticalZigZag(x0: number, x1: number, yTop: number, yBot: number, legs = 6): Stroke {
+  const pts: [number, number][] = [];
+  for (let i = 0; i <= legs; i++) {
+    const x = x0 + ((x1 - x0) * i) / legs;
+    const y = i % 2 === 0 ? yBot : yTop;
+    pts.push([x, y]);
+  }
+  return makeStroke(pts);
+}
+
+test('Apple-style vertical zig-zag over text deletes covered characters including narrow 1-char spans', () => {
+  const lines = ['int target = 0;'];
+  // Word "target" at cols 4..10 (x 90..150), line 0 y 10..30
+  const wordZigZag = verticalZigZag(90, 150, 11, 29, 6);
+  const wordPlan = planScribbleDelete([wordZigZag], boundsOf([wordZigZag]), metrics, lines, 4);
+  assert.deepEqual(wordPlan, {
+    startLine: 0,
+    startCharacter: 4,
+    endLine: 0,
+    endCharacter: 11,
+    deletedText: 'target ',
+  });
+
+  // Tight vertical zig-zag over a single character 'x' (width 6 < 10, cols 4..5 x 90..100)
+  const narrowLines = ['int x = 0;'];
+  const tightZigZag = verticalZigZag(92, 98, 12, 28, 6);
+  const narrowPlan = planScribbleDelete([tightZigZag], boundsOf([tightZigZag]), metrics, narrowLines, 4);
+  assert.deepEqual(narrowPlan, {
+    startLine: 0,
+    startCharacter: 4,
+    endLine: 0,
+    endCharacter: 6,
+    deletedText: 'x ',
+  });
+});
+
+test('3-pass wide horizontal scratch-out over a word deletes the word', () => {
+  const lines = ['int target = 0;'];
+  const threePass = horizontalScribble(90, 150, 20, 3);
+  const plan = planScribbleDelete([threePass], boundsOf([threePass]), metrics, lines, 4);
+  assert.deepEqual(plan, {
+    startLine: 0,
+    startCharacter: 4,
+    endLine: 0,
+    endCharacter: 11,
+    deletedText: 'target ',
+  });
+});
+
+test('3-stroke overlapping scratch-out deletes covered text', () => {
+  const lines = ['int target = 0;'];
+  const s1 = makeStroke([
+    [90, 15],
+    [150, 21],
+    [90, 24],
+  ]);
+  const s2 = makeStroke([
+    [92, 24],
+    [148, 16],
+    [92, 18],
+  ]);
+  const s3 = makeStroke([
+    [91, 19],
+    [149, 25],
+    [91, 21],
+  ]);
+  const strokes = [s1, s2, s3];
+  assert.ok(isScribbleGesture(strokes, boundsOf(strokes), metrics));
+  const plan = planScribbleDelete(strokes, boundsOf(strokes), metrics, lines, 4);
+  assert.deepEqual(plan, {
+    startLine: 0,
+    startCharacter: 4,
+    endLine: 0,
+    endCharacter: 11,
+    deletedText: 'target ',
+  });
+});
+
+test('letters w, m, cursive minimum, narrow single-char glyphs, 2-stroke operators, and blank vertical zig-zag do not trigger delete', () => {
+  // 'w' (3 vertical reversals)
+  const letterW = makeStroke([
+    [60, 12],
+    [65, 28],
+    [70, 16],
+    [75, 28],
+    [80, 12],
+  ]);
+  assert.equal(isScribbleGesture([letterW], boundsOf([letterW]), metrics), false);
+
+  // 'm' (4 vertical reversals: down, up, down, up, down)
+  const letterM = makeStroke([
+    [60, 14],
+    [60, 28],
+    [66, 16],
+    [72, 28],
+    [78, 16],
+    [84, 28],
+  ]);
+  assert.equal(isScribbleGesture([letterM], boundsOf([letterM]), metrics), false);
+
+  // Wide cursive "minimum" (step width > max(charWidth * 1.5, 18))
+  const wideMinimum = verticalZigZag(50, 290, 14, 26, 10);
+  assert.equal(isScribbleGesture([wideMinimum], boundsOf([wideMinimum]), metrics), false);
+
+  // Narrow single-char z, Z, S, 8, i, l, |
+  const narrowZ = makeStroke([
+    [60, 14],
+    [72, 14],
+    [60, 28],
+    [72, 28],
+  ]);
+  assert.equal(isScribbleGesture([narrowZ], boundsOf([narrowZ]), metrics), false);
+
+  const narrowUpperZ = makeStroke([
+    [60, 11],
+    [74, 11],
+    [60, 29],
+    [74, 29],
+  ]);
+  assert.equal(isScribbleGesture([narrowUpperZ], boundsOf([narrowUpperZ]), metrics), false);
+
+  const narrowS = makeStroke([
+    [72, 13],
+    [61, 16],
+    [60, 20],
+    [72, 24],
+    [71, 28],
+    [60, 28],
+  ]);
+  assert.equal(isScribbleGesture([narrowS], boundsOf([narrowS]), metrics), false);
+
+  const narrow8 = makeStroke([
+    [66, 12],
+    [60, 16],
+    [72, 24],
+    [66, 28],
+    [60, 24],
+    [72, 16],
+    [66, 12],
+  ]);
+  assert.equal(isScribbleGesture([narrow8], boundsOf([narrow8]), metrics), false);
+
+  const narrowPipe = makeStroke([
+    [65, 10],
+    [66, 18],
+    [65, 24],
+    [66, 30],
+  ]);
+  assert.equal(isScribbleGesture([narrowPipe], boundsOf([narrowPipe]), metrics), false);
+
+  const letterI = [
+    makeStroke([
+      [65, 16],
+      [65, 28],
+    ]),
+    makeStroke([
+      [65, 11],
+      [66, 12],
+    ]),
+  ];
+  assert.equal(isScribbleGesture(letterI, boundsOf(letterI), metrics), false);
+
+  // 2-stroke '=' and 3-stroke '==='
+  const equals2 = [
+    makeStroke([
+      [92, 17],
+      [112, 17],
+    ]),
+    makeStroke([
+      [92, 23],
+      [112, 23],
+    ]),
+  ];
+  assert.equal(isScribbleGesture(equals2, boundsOf(equals2), metrics), false);
+
+  const strictEquals3 = [
+    makeStroke([
+      [92, 14],
+      [112, 14],
+    ]),
+    makeStroke([
+      [92, 20],
+      [112, 20],
+    ]),
+    makeStroke([
+      [92, 26],
+      [112, 26],
+    ]),
+  ];
+  assert.equal(isScribbleGesture(strictEquals3, boundsOf(strictEquals3), metrics), false);
+
+  // Vertical zig-zag over blank/whitespace space does not delete
+  const blankZigZag = verticalZigZag(200, 240, 12, 28, 6);
+  assert.equal(planScribbleDelete([blankZigZag], boundsOf([blankZigZag]), metrics, ['int x = 1;'], 4), undefined);
+  const whitespaceZigZag = verticalZigZag(55, 85, 32, 48, 6);
+  assert.equal(
+    planScribbleDelete([whitespaceZigZag], boundsOf([whitespaceZigZag]), metrics, ['int x = 1;', '        '], 4),
+    undefined,
+  );
+});
