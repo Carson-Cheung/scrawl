@@ -53,6 +53,17 @@ test('a guessed reading is corrected more freely', () => {
   assert.deepEqual(correctCandidates(['f(5)'], vocab, '', undefined, [0.7]), ['f(5)'], 'no change at middling confidence');
 });
 
+test('a guess never splits a word into unknown fragments', () => {
+  const v = buildVocabulary(
+    'let a = b * c; let total = a + b; foo(bar, baz); x = alpha + beta; let item = 1; if (a / b) {}',
+  );
+  assert.deepEqual(correctCandidates(['alpah'], v), ['alpah'], 'left alone without scores');
+  assert.equal(correctCandidates(['alpah'], v, '', undefined, [0.3])[0], 'alpah');
+  assert.ok(!correctCandidates(['alpah'], v, '', undefined, [0.1]).includes('a|pah'));
+  assert.equal(correctCandidates(['alphu'], buildVocabulary('x = alpha + beta'), '', undefined, [0.3])[0], 'alpha');
+  assert.deepEqual(correctCandidates(['f(5)'], vocab, '', undefined, [0.3]), ['f(s)', 'f(5)']);
+});
+
 test('a close second candidate can supply the correction', () => {
   const candidates = ['alpah', 'alphq'];
   const v = buildVocabulary('x = alpha + beta');

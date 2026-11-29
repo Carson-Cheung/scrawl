@@ -863,6 +863,7 @@ const MAX_CONFIDENCE_NATS = 3;
 const SURE_BAR = 1;
 /** How far past the original's score a correction may land when the first reading is a guess. */
 const GUESS_SLACK = 0.3;
+const IDENTIFIER = /[A-Za-z_][A-Za-z0-9_]*/g;
 
 interface Confidence {
   top: number;
@@ -886,7 +887,13 @@ function rankPrior(confidence: Confidence | undefined, rank: number): number {
 }
 
 /** Moves a reading's ceiling: down when the recognizer is sure, up when it guessed. */
-function confidenceSlack(confidence: Confidence | undefined, s: State, topNeedsFix: boolean): number {
+function confidenceSlack(
+  confidence: Confidence | undefined,
+  s: State,
+  topNeedsFix: boolean,
+  candidate: string,
+  q: Search,
+): number {
   if (!confidence) {
     return 0;
   }
@@ -894,7 +901,26 @@ function confidenceSlack(confidence: Confidence | undefined, s: State, topNeedsF
     // Exact document words where the first reading has a word the document lacks are evidence enough.
     return s.fixes === undefined && topNeedsFix ? 0 : -SURE_BAR;
   }
-  return confidence.top < GUESS_SCORE ? (GUESS_SLACK * (GUESS_SCORE - confidence.top)) / GUESS_SCORE : 0;
+  if (confidence.top >= GUESS_SCORE || !changedWordsKnown(s.out, candidate, q)) {
+    return 0;
+  }
+  return (GUESS_SLACK * (GUESS_SCORE - confidence.top)) / GUESS_SCORE;
+}
+
+/**
+ * True when every identifier the reading has that the candidate lacks is a
+ * document or hint word, ignoring case. Splitting a word with punctuation
+ * leaves unknown fragments, so a guess alone never justifies it.
+ */
+function changedWordsKnown(reading: string, candidate: string, q: Search): boolean {
+  const written = new Set(candidate.match(IDENTIFIER) ?? []);
+  return (reading.match(IDENTIFIER) ?? []).every((word) => {
+    if (written.has(word) || q.vocab.has(word) || q.hintSet?.has(word)) {
+      return true;
+    }
+    const lower = word.toLowerCase();
+    return q.index.byLower.has(lower) || q.hintIndex?.byLower.has(lower) === true;
+  });
 }
 
 export function correctCandidates(
@@ -943,7 +969,7 @@ export function correctCandidates(
       states.push(base);
       for (const s of states) {
         const extra = MODEL_WEIGHT * s.model + rankPrior(confidence, rank) + 0.01 * s.subs;
-        const limit = ceiling + confidenceSlack(confidence, s, topNeedsFix);
+        const limit = ceiling + confidenceSlack(confidence, s, topNeedsFix, candidate, q);
         pending.push({ s, rank, ceiling: limit, extra, bound: optimistic(s) + extra });
       }
     });
