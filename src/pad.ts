@@ -159,7 +159,7 @@ export class PadViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
               new vscode.Range(document.positionAt(Math.max(0, document.offsetAt(cursor) - PRE_CONTEXT_LENGTH)), cursor),
             )
           : '';
-      const recognized = await this.service.recognize(
+      const { candidates: recognized, scores } = await this.service.recognize(
         strokes,
         finiteOr(message.width, 0),
         finiteOr(message.height, 0),
@@ -185,6 +185,7 @@ export class PadViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
             ),
           ),
           hints,
+          scores,
         );
       } else {
         candidates = recognized.slice(0, 8);

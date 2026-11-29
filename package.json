@@ -190,7 +190,7 @@
     "vscode:prepublish": "npm run build",
     "build": "tsc -p . --noEmit && esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --main-fields=module,main --outfile=dist/extension.js && node scripts/copy-wasm.js",
     "watch": "node scripts/copy-wasm.js && esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --main-fields=module,main --outfile=dist/extension.js --sourcemap --watch",
-    "test": "tsc -p . && node --test out/test/google.test.js out/test/placement.test.js out/test/tabs.test.js out/test/correct.test.js out/test/history.test.js out/test/syntax.test.js out/test/turbo.test.js out/test/personal-features.test.js out/test/personal-segment.test.js out/test/personal-mlp.test.js out/test/personal-store.test.js out/test/personal-e2e.test.js out/test/personal-learn.test.js out/test/personal-learn-train.test.js out/test/personal-trainer.test.js out/test/personal-accuracy.test.js",
+    "test": "tsc -p . && node --test out/test/google.test.js out/test/placement.test.js out/test/tabs.test.js out/test/correct.test.js out/test/history.test.js out/test/syntax.test.js out/test/turbo.test.js out/test/personal-features.test.js out/test/personal-segment.test.js out/test/personal-mlp.test.js out/test/personal-store.test.js out/test/personal-e2e.test.js out/test/personal-learn.test.js out/test/personal-learn-train.test.js out/test/personal-trainer.test.js out/test/personal-accuracy.test.js out/test/confidence.test.js",
     "package": "vsce package --allow-missing-repository --no-dependencies"
   },
   "devDependencies": {

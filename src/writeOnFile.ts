@@ -295,7 +295,7 @@ class WriteOnFilePanel implements vscode.Disposable {
         this.document.getText(new vscode.Range(this.document.positionAt(Math.max(0, before - length)), position)) + plan.prefix;
       const lineHeight = finiteOr(m?.lineHeight, 0);
       const xHeightHint = lineHeight > 0 ? lineHeight * 0.75 : undefined;
-      const recognized = await this.service.recognize(
+      const { candidates: recognized, scores } = await this.service.recognize(
         strokes,
         finiteOr(message.width, 0),
         finiteOr(message.height, 0),
@@ -316,7 +316,7 @@ class WriteOnFilePanel implements vscode.Disposable {
       if (controller.signal.aborted) {
         return;
       }
-      const candidates = correctCandidates(recognized, vocab, textBefore(CORRECTION_CONTEXT_LENGTH), hints).slice(0, 5);
+      const candidates = correctCandidates(recognized, vocab, textBefore(CORRECTION_CONTEXT_LENGTH), hints, scores).slice(0, 5);
       const drawing: Drawing = {
         requestId,
         strokes,

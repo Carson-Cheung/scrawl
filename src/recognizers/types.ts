@@ -24,6 +24,12 @@ export interface RecognitionRequest {
   xHeightHint?: number;
 }
 
+/** A candidate with the engine's probability for it, normalized over the candidates returned together. */
+export interface ScoredCandidate {
+  text: string;
+  score: number;
+}
+
 export interface Recognizer {
   /** Stable id used in the `scrawl.engine` setting. */
   readonly id: 'google' | 'windows' | 'personal';
@@ -32,8 +38,32 @@ export interface Recognizer {
    * Throws a RecognitionError for anything the user should see.
    */
   recognize(request: RecognitionRequest, signal?: AbortSignal): Promise<string[]>;
+  /**
+   * Same candidates as `recognize`, with scores that sum to 1. Only engines
+   * that know how sure they are implement it.
+   */
+  recognizeScored?(request: RecognitionRequest, signal?: AbortSignal): Promise<ScoredCandidate[]>;
   /** Releases any helper process or resources. */
   dispose(): void;
+}
+
+/** Candidates best first, with their probabilities when the engine reports them. */
+export interface Recognition {
+  candidates: string[];
+  scores?: number[];
+}
+
+/** Asks for scores when the engine has them, so engines without them work as before. */
+export async function recognizeWithScores(
+  recognizer: Recognizer,
+  request: RecognitionRequest,
+  signal?: AbortSignal,
+): Promise<Recognition> {
+  if (recognizer.recognizeScored) {
+    const scored = await recognizer.recognizeScored(request, signal);
+    return { candidates: scored.map((c) => c.text), scores: scored.map((c) => c.score) };
+  }
+  return { candidates: await recognizer.recognize(request, signal) };
 }
 
 export class RecognitionError extends Error {

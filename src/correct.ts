@@ -852,11 +852,57 @@ function normalizeCommas(text: string): string {
   return out;
 }
 
+/** At or above this probability the recognizer is sure of its first reading. */
+const SURE_SCORE = 0.85;
+/** Below this probability the first reading is a guess. */
+const GUESS_SCORE = 0.5;
+/** Rank cost per nat by which the recognizer prefers its first reading. */
+const CONFIDENCE_RANK_COST = 0.1;
+const MAX_CONFIDENCE_NATS = 3;
+/** Extra evidence a correction needs to replace a reading the recognizer is sure of. */
+const SURE_BAR = 1;
+/** How far past the original's score a correction may land when the first reading is a guess. */
+const GUESS_SLACK = 0.3;
+
+interface Confidence {
+  top: number;
+  prior: number[];
+}
+
+function confidenceOf(scores: number[] | undefined, count: number): Confidence | undefined {
+  if (!scores || scores.length !== count || count === 0 || !scores.every((p) => p >= 0 && p <= 1)) {
+    return undefined;
+  }
+  const p = scores.map((x) => Math.max(x, 1e-9));
+  return {
+    top: p[0],
+    prior: p.map((x) => CONFIDENCE_RANK_COST * Math.min(MAX_CONFIDENCE_NATS, Math.max(0, Math.log(p[0] / x)))),
+  };
+}
+
+/** Engines without scores only give an order, so every step down costs the same. */
+function rankPrior(confidence: Confidence | undefined, rank: number): number {
+  return confidence ? confidence.prior[rank] : RANK_COST * rank;
+}
+
+/** Moves a reading's ceiling: down when the recognizer is sure, up when it guessed. */
+function confidenceSlack(confidence: Confidence | undefined, s: State, topNeedsFix: boolean): number {
+  if (!confidence) {
+    return 0;
+  }
+  if (confidence.top >= SURE_SCORE) {
+    // Exact document words where the first reading has a word the document lacks are evidence enough.
+    return s.fixes === undefined && topNeedsFix ? 0 : -SURE_BAR;
+  }
+  return confidence.top < GUESS_SCORE ? (GUESS_SLACK * (GUESS_SCORE - confidence.top)) / GUESS_SCORE : 0;
+}
+
 export function correctCandidates(
   candidates: string[],
   vocab: Set<string>,
   preContext = '',
   hints?: Iterable<string>,
+  scores?: number[],
 ): string[] {
   const result: string[] = [];
   const seen = new Set<string>();
@@ -881,20 +927,24 @@ export function correctCandidates(
     const originals = new Set(candidates);
     const pending: Array<{ s: State; rank: number; ceiling: number; extra: number; bound: number }> = [];
     let topOriginal = Infinity;
+    const confidence = confidenceOf(scores, candidates.length);
+    let topNeedsFix = false;
     candidates.forEach((candidate, rank) => {
       const guarded = guardedPositions(candidate);
       const base = identity(candidate, start, guarded, q);
       const baseScore = asWritten(base) + MODEL_WEIGHT * base.model;
       if (rank === 0) {
         topOriginal = baseScore;
+        topNeedsFix = base.fixes !== undefined;
       }
-      const own = baseScore + RANK_COST * rank;
+      const own = baseScore + rankPrior(confidence, rank);
       const ceiling = Math.min(own, topOriginal);
       const states = candidate.length <= MAX_SEARCH_LENGTH ? beamSearch(candidate, start, guarded, q).slice(0, FINAL_READINGS) : [];
       states.push(base);
       for (const s of states) {
-        const extra = MODEL_WEIGHT * s.model + RANK_COST * rank + 0.01 * s.subs;
-        pending.push({ s, rank, ceiling, extra, bound: optimistic(s) + extra });
+        const extra = MODEL_WEIGHT * s.model + rankPrior(confidence, rank) + 0.01 * s.subs;
+        const limit = ceiling + confidenceSlack(confidence, s, topNeedsFix);
+        pending.push({ s, rank, ceiling: limit, extra, bound: optimistic(s) + extra });
       }
     });
     // Most promising first, so that hopeless readings are skipped before any vocabulary scan.

@@ -15,6 +15,7 @@
 - New settings `scrawl.personal.learnFromUse` and `scrawl.personal.maxUseSamples`, and the command **Scrawl: Clear Learned-From-Use Samples**. The samples file moves to version 2; version 1 files are read as before. Export, import and reset include the lines learned from use.
 - The Accuracy tab now lists every character the engine learned, including those learned only from use or practice lines, with the number of samples from each source and a "from use" badge; characters with fewer than 5 samples show as not enough samples yet, and Train weak characters includes weak use-only characters. The held-out check covers all sources, and models trained earlier still load.
 - Write on File now defaults to 150% zoom (`scrawl.writeZoom`, up to 400%) with toolbar buttons, `Ctrl+=`/`Ctrl+-`/`Ctrl+0` and `Ctrl+wheel` zoom, arrow-key panning (`Shift+Arrow` for larger steps), and automatic scrolling to follow where you write.
+- The personal engine now reports how sure it is of each candidate, and correction uses it: a reading the engine is sure of is only replaced on strong evidence, such as an exact lookalike of a document word, an unsure one is corrected more readily, and a close second reading can supply the correction. The Google and Windows engines behave as before.
 
 ## 0.5.0
 

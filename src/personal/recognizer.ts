@@ -1,7 +1,7 @@
 import { promises as fs } from 'fs';
 import * as path from 'path';
-import { RecognitionError, RecognitionRequest, Recognizer } from '../recognizers/types';
-import { recognizeInk } from './decode';
+import { RecognitionError, RecognitionRequest, Recognizer, ScoredCandidate } from '../recognizers/types';
+import { recognizeInkScored } from './decode';
 import { PersonalModel } from './model';
 import { MODEL_FILE, readModelFile } from './store';
 
@@ -48,23 +48,28 @@ export function createPersonalRecognizer(storageDir: string): Recognizer {
     return cache?.model;
   }
 
+  async function recognizeScored(request: RecognitionRequest, signal?: AbortSignal): Promise<ScoredCandidate[]> {
+    const model = await load();
+    if (!model) {
+      throw notTrainedError();
+    }
+    if (signal?.aborted) {
+      return [];
+    }
+    return recognizeInkScored(
+      model,
+      request.strokes.map((s) => ({ x: s.x, y: s.y })),
+      MAX_CANDIDATES,
+      request.xHeightHint,
+    );
+  }
+
   return {
     id: 'personal',
     async recognize(request: RecognitionRequest, signal?: AbortSignal): Promise<string[]> {
-      const model = await load();
-      if (!model) {
-        throw notTrainedError();
-      }
-      if (signal?.aborted) {
-        return [];
-      }
-      return recognizeInk(
-        model,
-        request.strokes.map((s) => ({ x: s.x, y: s.y })),
-        MAX_CANDIDATES,
-        request.xHeightHint,
-      );
+      return (await recognizeScored(request, signal)).map((c) => c.text);
     },
+    recognizeScored,
     dispose(): void {
       cache = undefined;
     },

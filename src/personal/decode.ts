@@ -211,6 +211,20 @@ export function recognizeInk(
   maxResults = 8,
   xHeightHint?: number,
 ): string[] {
+  return recognizeInkScored(model, strokes, maxResults, xHeightHint).map((c) => c.text);
+}
+
+/**
+ * Like recognizeInk, with each reading's probability among the returned ones
+ * (a softmax of the beam log-probabilities), so correction can tell a sure
+ * reading from a guess.
+ */
+export function recognizeInkScored(
+  model: PersonalModel,
+  strokes: readonly Trace[],
+  maxResults = 8,
+  xHeightHint?: number,
+): { text: string; score: number }[] {
   const prepared = prepare(model, strokes, xHeightHint);
   if (!prepared) {
     return [];
@@ -225,7 +239,14 @@ export function recognizeInk(
     }
     frame = fitFrame(groupBoxes(atoms, chain(results[0])), model.json.stats, frame);
   }
-  return results.slice(0, maxResults).map((h) => h.text);
+  const top = results.slice(0, maxResults);
+  if (top.length === 0) {
+    return [];
+  }
+  const best = top[0].score;
+  const weights = top.map((h) => Math.exp(h.score - best));
+  const total = weights.reduce((a, b) => a + b, 0);
+  return top.map((h, i) => ({ text: h.text, score: weights[i] / total }));
 }
 
 export interface Alignment {

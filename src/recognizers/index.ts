@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import { getConfig } from '../config';
 import { createPersonalRecognizer } from '../personal/recognizer';
 import { createGoogleRecognizer } from './google';
-import { RecognitionRequest, Recognizer } from './types';
+import { Recognition, RecognitionRequest, Recognizer, recognizeWithScores } from './types';
 import { createWindowsRecognizer } from './windows';
 
 /** How much text before the insertion point is worth sending as context. */
@@ -42,7 +42,7 @@ export class RecognizerService implements vscode.Disposable {
     preContext: string,
     signal?: AbortSignal,
     xHeightHint?: number,
-  ): Promise<string[]> {
+  ): Promise<Recognition> {
     const config = getConfig();
     if (this.current && this.current.id !== config.engine) {
       this.reset();
@@ -56,7 +56,11 @@ export class RecognizerService implements vscode.Disposable {
     if (config.engine === 'google') {
       this.showGoogleNotice();
     }
-    return this.current.recognize({ strokes, width, height, language: config.language, preContext, xHeightHint }, signal);
+    return recognizeWithScores(
+      this.current,
+      { strokes, width, height, language: config.language, preContext, xHeightHint },
+      signal,
+    );
   }
 
   reset(): void {
