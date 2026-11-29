@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import type { FontSettings } from './messages';
-import { IndentStyle, resolveLineHeight } from './placement';
+import { clampZoom, IndentStyle, resolveLineHeight } from './placement';
 import { resolveTurbo } from './turbo';
 
 export interface ScrawlConfig {
@@ -8,6 +8,7 @@ export interface ScrawlConfig {
   language: string;
   recognizeDelay: number;
   turbo: boolean;
+  writeZoom: number;
   symbols: string[];
 }
 
@@ -21,6 +22,7 @@ export function getConfig(): ScrawlConfig {
     language: c.get<string>('language') || 'en',
     recognizeDelay: Math.max(100, c.get<number>('recognizeDelay') ?? 800),
     turbo: isTurbo(),
+    writeZoom: clampZoom(c.get<number>('writeZoom')),
     symbols,
   };
 }
@@ -57,6 +59,17 @@ export async function toggleTurbo(): Promise<boolean> {
     await c.update('turbo', next, vscode.ConfigurationTarget.Workspace);
   }
   return next;
+}
+
+/** Saves the Write on File zoom factor in user settings (and workspace if overridden there). */
+export async function setWriteZoom(zoom: number): Promise<number> {
+  const clamped = clampZoom(zoom);
+  const c = vscode.workspace.getConfiguration('scrawl');
+  await c.update('writeZoom', clamped, vscode.ConfigurationTarget.Global);
+  if (c.inspect<number>('writeZoom')?.workspaceValue !== undefined) {
+    await c.update('writeZoom', clamped, vscode.ConfigurationTarget.Workspace);
+  }
+  return clamped;
 }
 
 /** Indentation for a document: the visible editor's options (which reflect detected indentation), else settings. */

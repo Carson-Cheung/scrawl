@@ -44,6 +44,11 @@ export const WRITE_ON_FILE_BODY = `
   <button id="redo" type="button" title="Redo (Ctrl+Y)">Redo</button>
   <button id="clear" type="button">Clear</button>
   <button id="turbo" type="button" aria-pressed="false">Turbo</button>
+  <span id="zoom-controls" class="zoom-group" aria-label="Zoom">
+    <button id="zoom-out" type="button" title="Zoom out (Ctrl+-)">-</button>
+    <button id="zoom-reset" type="button" title="Reset zoom to 100% (Ctrl+0)">150%</button>
+    <button id="zoom-in" type="button" title="Zoom in (Ctrl+=)">+</button>
+  </span>
   <span id="engine"></span>
   <span id="status" role="status"></span>
 </div>

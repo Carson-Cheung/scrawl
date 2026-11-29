@@ -13,9 +13,9 @@ Draw on the copy with a mouse, pen or finger. After a short pause (`scrawl.recog
 - The text box at the top of the chooser holds the best candidate. Edit it if needed and press `Enter` to insert it.
 - Click a candidate to copy it into the text box, or press `1` to `5` (when the text box is not focused) to insert that candidate directly.
 - Click **Discard** or press `Esc` to throw the drawing away.
-- The toolbar has **Undo**, **Redo**, **Clear** and **Turbo**. See [Undo and redo](#undo-and-redo) and [Turbo mode](#turbo-mode).
+- The toolbar has **Undo**, **Redo**, **Clear**, **Turbo** and zoom controls (**-**, percentage/reset to 100%, **+**). See [Undo and redo](#undo-and-redo) and [Turbo mode](#turbo-mode).
 
-Write large; the text goes on the line where you start writing. The text is inserted on the line under the starting point of your first stroke, at the column of the left edge of the drawing, so you can write big and let the ink cover the lines below. Scrolling is synced between the editor and the panel, and the panel follows edits to the file.
+Write large; the text goes on the line centered vertically under your strokes, at the column of the left edge of the drawing, so you can write big and let the ink span across neighboring lines. The view opens zoomed in (`scrawl.writeZoom`, 150% by default, up to 400%) so writing comfortably is easier: zoom with the toolbar buttons, `Ctrl+=` / `Ctrl+-` / `Ctrl+0`, or `Ctrl+wheel`, pan around with the **Arrow** keys (`Shift+Arrow` for larger jumps), and the panel automatically scrolls to follow where you are writing. Vertical scrolling is synced between the editor and the panel, and the panel follows edits to the file.
 
 Where the text lands:
 
@@ -107,6 +107,7 @@ Samples, lines learned from use and the trained model are stored on your machine
 | `scrawl.personal.maxUseSamples` | `3000` | How many drawings learned from use are kept, newest first. `0` stops collecting them. |
 | `scrawl.language` | `en` | Recognition language as a BCP-47 tag. |
 | `scrawl.recognizeDelay` | `800` | Pause in milliseconds after the last stroke before recognizing. |
+| `scrawl.writeZoom` | `1.5` | Zoom factor for the Write on File canvas (`0.75` to `4`). |
 | `scrawl.turbo` | `false` | Turbo mode: insert the top candidate without asking. Replaces `scrawl.autoInsert`, which is still read when `scrawl.turbo` is not set. |
 | `scrawl.symbols` | `( ) [ ] { } , . ; : :- = _ " '` | Symbol buttons shown in the Quick Pad. |
 

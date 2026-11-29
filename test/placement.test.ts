@@ -2,8 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   charAtColumn,
+  clampZoom,
+  DEFAULT_ZOOM,
   indentText,
   IndentStyle,
+  MAX_ZOOM,
+  MIN_ZOOM,
   placeInk,
   planInsertion,
   resolveLineHeight,
@@ -178,4 +182,14 @@ test('attaching punctuation, delimiters, underscores, and existing whitespace st
   assert.deepEqual(planInsertion({ line: 0, column: 4 }, ['item'], '\n', spaces4, '_count'), { line: 0, character: 4, prefix: '' });
   assert.deepEqual(planInsertion({ line: 0, column: 5 }, ['int '], '\n', spaces4, 'target'), { line: 0, character: 4, prefix: '' });
   assert.deepEqual(planInsertion({ line: 0, column: 4 }, ['int'], '\n', spaces4, ' target'), { line: 0, character: 3, prefix: '' });
+});
+
+test('clampZoom defaults non-finite values, clamps bounds, and rounds', () => {
+  assert.equal(clampZoom(undefined), DEFAULT_ZOOM);
+  assert.equal(clampZoom(NaN), DEFAULT_ZOOM);
+  assert.equal(clampZoom(Infinity), DEFAULT_ZOOM);
+  assert.equal(clampZoom(0.1), MIN_ZOOM);
+  assert.equal(clampZoom(10), MAX_ZOOM);
+  assert.equal(clampZoom(1.756), 1.76);
+  assert.equal(clampZoom(2), 2);
 });

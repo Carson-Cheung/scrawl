@@ -96,6 +96,23 @@ body.file {
   background: var(--vscode-editorWidget-background, var(--vscode-editor-background));
 }
 
+.zoom-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+#zoom-out,
+#zoom-in {
+  padding: 3px 7px;
+}
+
+#zoom-reset {
+  min-width: 48px;
+  text-align: center;
+  padding: 3px 6px;
+}
+
 #status {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -140,7 +157,7 @@ body.file {
 }
 
 #text {
-  padding-right: 64px;
+  padding-right: 50vw;
   user-select: none;
 }
 

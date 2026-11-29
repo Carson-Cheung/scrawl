@@ -152,6 +152,13 @@
           "maximum": 20000,
           "description": "How many drawings learned from use are kept; the oldest are dropped first. 0 stops collecting them."
         },
+        "scrawl.writeZoom": {
+          "type": "number",
+          "default": 1.5,
+          "minimum": 0.75,
+          "maximum": 4,
+          "description": "Zoom factor for the Write on File canvas (1 = editor size, 1.5 = 150%, up to 4 = 400%)."
+        },
         "scrawl.symbols": {
           "type": "array",
           "items": {

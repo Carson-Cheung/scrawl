@@ -15,10 +15,19 @@
   const engineEl = document.getElementById('engine');
   const caretEl = document.getElementById('caret');
   const inkCanvas = document.getElementById('ink');
+  const zoomOutBtn = document.getElementById('zoom-out');
+  const zoomResetBtn = document.getElementById('zoom-reset');
+  const zoomInBtn = document.getElementById('zoom-in');
 
   const SCROLL_GUARD_MS = 150;
+  const MIN_ZOOM = 0.75;
+  const MAX_ZOOM = 4;
+  const ZOOM_STEP = 0.25;
   let delay = 800;
   let lineHeight = 19;
+  let zoom = 1.5;
+  let baseFont = null;
+  let lastCaretKey = '';
   let timer = 0;
   let requestId = 0;
   let pending = null;
@@ -76,6 +85,7 @@
     },
     onStrokeEnd() {
       reportActivity(false, true);
+      followStrokeEdge();
       schedule();
     },
   });
@@ -351,23 +361,115 @@
     caretEl.style.height = lineHeight + 'px';
   }
 
-  function render(message) {
-    const font = message.font;
-    delay = message.delay;
-    lineHeight = font.lineHeight;
-    content.style.fontFamily = font.family;
-    content.style.fontSize = font.size + 'px';
-    content.style.lineHeight = font.lineHeight + 'px';
-    content.style.tabSize = String(font.tabSize);
-    renderLines(message.lines, message.syntax);
-    lineCount = message.lines.length;
+  function clampZoom(v) {
+    if (typeof v !== 'number' || !Number.isFinite(v)) {
+      return 1.5;
+    }
+    return Math.round(Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, v)) * 100) / 100;
+  }
+
+  function applyFontScale(preserveScroll) {
+    if (!baseFont) {
+      return;
+    }
+    const prevLineHeight = lineHeight;
+    const oldMetrics = preserveScroll && prevLineHeight > 0 ? metrics() : null;
+    const topLine = oldMetrics ? scroller.scrollTop / prevLineHeight : 0;
+    const leftCol = oldMetrics ? scroller.scrollLeft / Math.max(oldMetrics.charWidth, 1) : 0;
+
+    const scaledSize = Math.max(8, Math.round(baseFont.size * zoom));
+    const scaledLine = Math.max(10, Math.round(baseFont.lineHeight * zoom));
+    lineHeight = scaledLine;
+    content.style.fontFamily = baseFont.family;
+    content.style.fontSize = scaledSize + 'px';
+    content.style.lineHeight = scaledLine + 'px';
+    content.style.tabSize = String(baseFont.tabSize);
+    zoomResetBtn.textContent = Math.round(zoom * 100) + '%';
+    probe.textContent = 'M'.repeat(100);
     virtualCount = -1;
     updateVirtualLines();
-    probe.textContent = 'M'.repeat(100);
+
+    if (preserveScroll && oldMetrics) {
+      const newMetrics = metrics();
+      guardUntil = Date.now() + SCROLL_GUARD_MS;
+      scroller.scrollTop = Math.max(0, topLine * lineHeight);
+      scroller.scrollLeft = Math.max(0, leftCol * Math.max(newMetrics.charWidth, 1));
+    }
+    positionCaret();
+    positionChooser();
+    positionToast();
+    ink.redraw();
+  }
+
+  function setZoom(nextZoom, persist) {
+    if (ink.isDrawing()) {
+      return;
+    }
+    const clamped = clampZoom(nextZoom);
+    if (clamped === zoom) {
+      return;
+    }
+    if (!ink.isEmpty()) {
+      resetInk();
+    }
+    zoom = clamped;
+    applyFontScale(true);
+    if (persist) {
+      vscode.postMessage({ type: 'setZoom', zoom });
+    }
+  }
+
+  function followCaret() {
+    if (!caret) {
+      return;
+    }
+    const m = metrics();
+    const caretX = m.textLeft + caret.column * m.charWidth;
+    const caretY = m.paddingTop + caret.line * lineHeight;
+    if (caretX > scroller.scrollLeft + scroller.clientWidth * 0.65) {
+      scroller.scrollLeft = Math.max(0, Math.round(caretX - scroller.clientWidth * 0.3));
+    } else if (caretX < scroller.scrollLeft + m.textLeft) {
+      scroller.scrollLeft = caretX < scroller.clientWidth * 0.5 ? 0 : Math.max(0, Math.round(caretX - scroller.clientWidth * 0.2));
+    }
+    if (caretY + lineHeight * 2 > scroller.scrollTop + scroller.clientHeight || caretY < scroller.scrollTop + lineHeight) {
+      scroller.scrollTop = Math.max(0, Math.round(caretY - scroller.clientHeight * 0.35));
+    }
+  }
+
+  function followStrokeEdge() {
+    const b = ink.bounds();
+    if (Number.isFinite(b.maxX) && b.maxX > scroller.scrollLeft + scroller.clientWidth * 0.82) {
+      scroller.scrollLeft += Math.round(scroller.clientWidth * 0.35);
+    }
+    if (Number.isFinite(b.maxY) && b.maxY > scroller.scrollTop + scroller.clientHeight * 0.85) {
+      scroller.scrollTop += lineHeight * 3;
+    }
+  }
+
+  function render(message) {
+    const hadFont = baseFont !== null;
+    baseFont = message.font;
+    delay = message.delay;
+    let zoomChanged = false;
+    if (typeof message.zoom === 'number') {
+      const nextZoom = clampZoom(message.zoom);
+      if (nextZoom !== zoom) {
+        zoom = nextZoom;
+        zoomChanged = true;
+      }
+    }
+    renderLines(message.lines, message.syntax);
+    lineCount = message.lines.length;
+    applyFontScale(hadFont && zoomChanged);
     engineEl.textContent = 'Engine: ' + ({ windows: 'Windows (offline)', personal: 'Personal (offline)' }[message.engine] || 'Google (online)');
     setTurbo(!!message.turbo);
     caret = message.caret;
     positionCaret();
+    const caretKey = caret ? caret.line + ':' + caret.column : '';
+    if (caret && caretKey !== lastCaretKey) {
+      followCaret();
+    }
+    lastCaretKey = caretKey;
     positionChooser();
     positionToast();
     ink.redraw();
@@ -405,10 +507,15 @@
   inkCanvas.addEventListener(
     'wheel',
     (e) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        setZoom(zoom + (e.deltaY < 0 ? ZOOM_STEP : -ZOOM_STEP), true);
+        return;
+      }
       const factor = e.deltaMode === 1 ? lineHeight : e.deltaMode === 2 ? scroller.clientHeight : 1;
       scroller.scrollBy(e.deltaX * factor, e.deltaY * factor);
     },
-    { passive: true },
+    { passive: false },
   );
 
   new ResizeObserver(() => {
@@ -422,6 +529,18 @@
   document.getElementById('undo').addEventListener('click', undo);
   document.getElementById('redo').addEventListener('click', redo);
   document.getElementById('clear').addEventListener('click', resetInk);
+  zoomOutBtn.addEventListener('click', () => {
+    setZoom(zoom - ZOOM_STEP, true);
+    zoomOutBtn.blur();
+  });
+  zoomResetBtn.addEventListener('click', () => {
+    setZoom(1, true);
+    zoomResetBtn.blur();
+  });
+  zoomInBtn.addEventListener('click', () => {
+    setZoom(zoom + ZOOM_STEP, true);
+    zoomInBtn.blur();
+  });
 
   window.addEventListener('keydown', (e) => {
     const inInput = !!pending && e.target === pending.input;
@@ -431,7 +550,38 @@
         e.preventDefault();
         (action === 'undo' ? undo : redo)();
       }
-    } else if (pending && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      return;
+    }
+    if (!inInput && (e.ctrlKey || e.metaKey) && !e.altKey) {
+      if (e.key === '=' || e.key === '+') {
+        e.preventDefault();
+        setZoom(zoom + ZOOM_STEP, true);
+        return;
+      }
+      if (e.key === '-') {
+        e.preventDefault();
+        setZoom(zoom - ZOOM_STEP, true);
+        return;
+      }
+      if (e.key === '0') {
+        e.preventDefault();
+        setZoom(1, true);
+        return;
+      }
+    }
+    if (!inInput && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      e.preventDefault();
+      const mult = e.shiftKey ? 3 : 1;
+      const m = metrics();
+      const dx = Math.round(Math.max(m.charWidth * 6, scroller.clientWidth * 0.15)) * mult;
+      const dy = Math.round(lineHeight * 2) * mult;
+      if (e.key === 'ArrowLeft') scroller.scrollBy(-dx, 0);
+      else if (e.key === 'ArrowRight') scroller.scrollBy(dx, 0);
+      else if (e.key === 'ArrowUp') scroller.scrollBy(0, -dy);
+      else scroller.scrollBy(0, dy);
+      return;
+    }
+    if (pending && !e.ctrlKey && !e.metaKey && !e.altKey) {
       if (e.key === 'Escape') {
         e.preventDefault();
         resetInk();

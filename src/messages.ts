@@ -29,6 +29,7 @@ export type FileWebviewMessage =
   | { type: 'newline' }
   | { type: 'replaceInsert'; from: string; to: string }
   | { type: 'toggleTurbo' }
+  | { type: 'setZoom'; zoom: number }
   | { type: 'inputFocus'; focused: boolean }
   | { type: 'activity'; drawing?: boolean };
 
@@ -48,6 +49,7 @@ export type FileHostMessage =
       engine: string;
       delay: number;
       turbo: boolean;
+      zoom: number;
       syntax: SyntaxColors | null;
       /** Where Enter adds a line: the end of the last text Scrawl inserted, as a visual column. */
       caret: { line: number; column: number } | null;

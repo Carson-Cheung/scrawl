@@ -13,6 +13,7 @@
 - Background retraining after 25 new lines or 10 idle minutes, never while drawing, shown as "Scrawl: learning (N new)" in the status bar.
 - The training panel shows how many lines and characters were learned from use, and suggests switching to the personal engine once it reaches 90% on your most common characters; a one-time notification says the same.
 - New settings `scrawl.personal.learnFromUse` and `scrawl.personal.maxUseSamples`, and the command **Scrawl: Clear Learned-From-Use Samples**. The samples file moves to version 2; version 1 files are read as before. Export, import and reset include the lines learned from use.
+- Write on File now defaults to 150% zoom (`scrawl.writeZoom`, up to 400%) with toolbar buttons, `Ctrl+=`/`Ctrl+-`/`Ctrl+0` and `Ctrl+wheel` zoom, arrow-key panning (`Shift+Arrow` for larger steps), and automatic scrolling to follow where you write.
 
 ## 0.5.0
 

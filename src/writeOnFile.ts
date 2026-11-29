@@ -1,13 +1,13 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { getConfig, getEditorFont, getIndentStyle, toggleTurbo } from './config';
+import { getConfig, getEditorFont, getIndentStyle, setWriteZoom, toggleTurbo } from './config';
 import { CORRECTION_CONTEXT_LENGTH, correctCandidates, VocabularyCache } from './correct';
 import { ErrorReporter } from './errors';
 import { HistoryService } from './historyService';
 import type { AppliedEdit, Drawing, UseLearner } from './personal/learner';
 import { WRITE_ON_FILE_BODY, webviewHtml } from './html';
 import { FileHostMessage, FileWebviewMessage, finiteOr, sanitizeStrokes, SyntaxColors } from './messages';
-import { InsertPlan, placeInk, planInsertion, shiftOffset, visualWidth } from './placement';
+import { DEFAULT_ZOOM, InsertPlan, placeInk, planInsertion, shiftOffset, visualWidth } from './placement';
 import { RecognizerService, PRE_CONTEXT_LENGTH } from './recognizers';
 import { SyntaxHighlighter } from './syntax/highlighter';
 import { DEFAULT_COLOR, LineTokenizer } from './syntax/tokens';
@@ -120,6 +120,7 @@ class WriteOnFilePanel implements vscode.Disposable {
       engine: config.engine,
       delay: config.recognizeDelay,
       turbo: config.turbo,
+      zoom: config.writeZoom,
       syntax: this.highlight(lines),
       caret,
     });
@@ -229,6 +230,9 @@ class WriteOnFilePanel implements vscode.Disposable {
       }
       case 'toggleTurbo':
         await toggleTurbo();
+        break;
+      case 'setZoom':
+        await setWriteZoom(finiteOr(message.zoom, DEFAULT_ZOOM));
         break;
       case 'inputFocus':
         setInputFocusContext(message.focused === true);

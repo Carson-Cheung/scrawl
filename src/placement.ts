@@ -191,6 +191,20 @@ export function shiftOffset(offset: number, changes: OffsetChange[]): number {
   return offset + shift;
 }
 
+/** Default and bounds for the Write on File zoom multiplier. */
+export const MIN_ZOOM = 0.75;
+export const MAX_ZOOM = 4;
+export const DEFAULT_ZOOM = 1.5;
+export const ZOOM_STEP = 0.25;
+
+export function clampZoom(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return DEFAULT_ZOOM;
+  }
+  const clamped = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value));
+  return Math.round(clamped * 100) / 100;
+}
+
 /** Mirrors how the editor interprets `editor.lineHeight`. */
 export function resolveLineHeight(fontSize: number, lineHeight: number): number {
   if (lineHeight === 0) {
