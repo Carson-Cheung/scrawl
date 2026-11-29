@@ -370,7 +370,15 @@ class WriteOnFilePanel implements vscode.Disposable {
     }
     const targetLine = Math.max(0, Math.round(line));
     const targetColumn = Math.max(0, Math.round(column));
-    if (needsBlankLineBelow(targetLine, this.documentLines())) {
+    const lines = this.documentLines();
+    const initialPlan = planInsertion({ line: targetLine, column: targetColumn }, lines, this.eol(), getIndentStyle(this.document), text);
+    if (
+      needsBlankLineBelow(targetLine, lines, {
+        character: initialPlan.character,
+        inserted: text,
+        languageId: this.document.languageId,
+      })
+    ) {
       const endOfLine = new vscode.Position(targetLine, this.document.lineAt(targetLine).text.length);
       const room = new vscode.WorkspaceEdit();
       room.insert(this.document.uri, endOfLine, this.eol());

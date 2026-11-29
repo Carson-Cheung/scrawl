@@ -203,3 +203,81 @@ test('needsBlankLineBelow opens space only when editing an existing line whose n
   assert.equal(needsBlankLineBelow(2, ['int a = 1;', 'int b = 2;']), false);
   assert.equal(needsBlankLineBelow(-1, ['int a = 1;']), false);
 });
+
+test('needsBlankLineBelow skips adding a blank line when adding or editing comments', () => {
+  // Prolog / plain-text % comments (starting or continuing a comment)
+  assert.equal(
+    needsBlankLineBelow(0, ['capacity(C, OldCap, S),', 'Cap is OldCap - 1.'], {
+      character: 23,
+      inserted: '% find old cap',
+      languageId: 'prolog',
+    }),
+    false,
+  );
+  assert.equal(
+    needsBlankLineBelow(0, ['capacity(C, OldCap, S),', 'Cap is OldCap - 1.'], {
+      character: 23,
+      inserted: '% find old cap',
+    }),
+    false,
+  );
+  assert.equal(
+    needsBlankLineBelow(0, ['capacity(C, OldCap, S), % find', 'Cap is OldCap - 1.'], {
+      character: 30,
+      inserted: 'old cap',
+      languageId: 'prolog',
+    }),
+    false,
+  );
+  assert.equal(
+    needsBlankLineBelow(0, ['Cap is OldCap - 1. %', 'next().'], {
+      character: 20,
+      inserted: 'update Cap',
+    }),
+    false,
+  );
+
+  // Slash, block, hash, and dash comments
+  assert.equal(
+    needsBlankLineBelow(0, ['let x = 1;', 'let y = 2;'], { character: 10, inserted: '// note', languageId: 'typescript' }),
+    false,
+  );
+  assert.equal(
+    needsBlankLineBelow(0, ['let x = 1; //', 'let y = 2;'], { character: 13, inserted: 'more', languageId: 'typescript' }),
+    false,
+  );
+  assert.equal(
+    needsBlankLineBelow(0, ['let x = 1; /*', 'let y = 2;'], { character: 13, inserted: 'note', languageId: 'typescript' }),
+    false,
+  );
+  assert.equal(
+    needsBlankLineBelow(0, ['x = 1', 'y = 2'], { character: 5, inserted: '# note', languageId: 'python' }),
+    false,
+  );
+  assert.equal(
+    needsBlankLineBelow(0, ['SELECT 1', 'FROM dual'], { character: 8, inserted: '-- note', languageId: 'sql' }),
+    false,
+  );
+
+  // Non-comment code edits (modulo, decrement, and code outside closed strings/block comments) still open a line
+  assert.equal(
+    needsBlankLineBelow(0, ['int x = a', 'int y = 2;'], { character: 9, inserted: '% 2', languageId: 'java' }),
+    true,
+  );
+  assert.equal(
+    needsBlankLineBelow(0, ['let x = i', 'let y = 2;'], { character: 9, inserted: '--', languageId: 'javascript' }),
+    true,
+  );
+  assert.equal(
+    needsBlankLineBelow(0, ['const u = "http://example.com";', 'let y = 2;'], {
+      character: 31,
+      inserted: 'z',
+      languageId: 'typescript',
+    }),
+    true,
+  );
+  assert.equal(
+    needsBlankLineBelow(0, ['/* ok */ int x =', 'int y = 2;'], { character: 16, inserted: '1;', languageId: 'java' }),
+    true,
+  );
+});
