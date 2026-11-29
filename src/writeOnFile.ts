@@ -316,7 +316,17 @@ class WriteOnFilePanel implements vscode.Disposable {
       if (controller.signal.aborted) {
         return;
       }
-      const candidates = correctCandidates(recognized, vocab, textBefore(CORRECTION_CONTEXT_LENGTH), hints, scores).slice(0, 5);
+      const postContext = this.document.getText(
+        new vscode.Range(position, this.document.positionAt(before + CORRECTION_CONTEXT_LENGTH)),
+      );
+      const candidates = correctCandidates(
+        recognized,
+        vocab,
+        textBefore(CORRECTION_CONTEXT_LENGTH),
+        hints,
+        scores,
+        postContext,
+      ).slice(0, 5);
       const drawing: Drawing = {
         requestId,
         strokes,

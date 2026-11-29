@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildVocabulary, confusionDistance, correctCandidates, VocabularyCache } from '../src/correct';
+import { buildVocabulary, confusionDistance, CORRECTION_CONTEXT_LENGTH, correctCandidates, VocabularyCache } from '../src/correct';
 
 const PROLOG = 'cash(Cash,[sell(C,G)|S]) :- Cash is OldC - 1.';
 const vocab = buildVocabulary(PROLOG);
@@ -270,4 +270,80 @@ test('completion hints resolve in-scope identifiers not yet in the file', () => 
   assert.equal(correctCandidates(['containsKey'], doc, 'map.')[0], 'containsKey');
   assert.equal(correctCandidates(['c0ntainsKey'], doc, 'map.', ['containsKey', 'getValue'])[0], 'containsKey');
   assert.equal(correctCandidates(['getVa1ue'], new Set(), 'map.', ['getValue'])[0], 'getValue');
+});
+
+test('never turns a letter inside a word into a pipe even with pipe in doc and scores', () => {
+  const doc = buildVocabulary('let a = b | c; let x = y | z;\n'.repeat(10));
+  assert.deepEqual(correctCandidates(['alpah'], doc), ['alpah']);
+  assert.ok(!correctCandidates(['alpah'], doc, '', undefined, [0.3]).includes('a|pah'));
+  assert.ok(!correctCandidates(['alpah'], doc, '', undefined, [0.1]).includes('a|pah'));
+});
+
+test('inside-word operators resolve to letters when either side is unknown', () => {
+  const doc = buildVocabulary('return alpha + extra + include(a, in, e);');
+  assert.equal(correctCandidates(['re+urn'], doc)[0], 'return');
+  assert.equal(correctCandidates(['e*tra'], doc)[0], 'extra');
+  assert.equal(correctCandidates(['a/pha'], doc)[0], 'alpha');
+  assert.equal(correctCandidates(['in<lude'], doc)[0], 'include');
+  assert.equal(correctCandidates(['+'], doc, 're', undefined, undefined, 'urn')[0], 't');
+  assert.equal(correctCandidates(['*'], doc, 'e', undefined, undefined, 'tra')[0], 'x');
+  assert.equal(correctCandidates(['<'], doc, 'in', undefined, undefined, 'lude')[0], 'c');
+  assert.equal(correctCandidates(['|'], doc, 'a', undefined, undefined, 'pha')[0], 'l');
+});
+
+test('spaced infix positions prefer operators over lookalike 1-letter vars and 7', () => {
+  const doc = buildVocabulary('int i = 0; int n = 10; int a = 1; int b = 2; int t = 3; int x = 4; int v = 5; int c = 6; int y = 7;');
+  assert.equal(correctCandidates(['i t 1'], doc)[0], 'i + 1');
+  assert.equal(correctCandidates(['a x b'], doc)[0], 'a * b');
+  assert.equal(correctCandidates(['a v b'], doc)[0], 'a / b');
+  assert.equal(correctCandidates(['i c n'], doc)[0], 'i < n');
+  assert.equal(correctCandidates(['i ) n'], doc)[0], 'i > n');
+  assert.equal(correctCandidates(['i 7 n'], doc)[0], 'i > n');
+
+  assert.equal(correctCandidates(['t'], doc, 'i ', undefined, undefined, ' 1')[0], '+');
+  assert.equal(correctCandidates(['x'], doc, 'a ', undefined, undefined, ' b')[0], '*');
+  assert.equal(correctCandidates(['v'], doc, 'a ', undefined, undefined, ' b')[0], '/');
+  assert.equal(correctCandidates(['c'], doc, 'i ', undefined, undefined, ' n')[0], '<');
+  assert.equal(correctCandidates([')'], doc, 'i ', undefined, undefined, ' n')[0], '>');
+  assert.equal(correctCandidates(['7'], doc, 'i ', undefined, undefined, ' n')[0], '>');
+
+  // Empty vocab still handles explicit infix patterns while keeping non-operator input unchanged.
+  assert.deepEqual(correctCandidates(['a(b)', 'c'], new Set()), ['a(b)', 'c']);
+  assert.equal(correctCandidates(['i t 1'], new Set())[0], 'i + 1');
+  assert.equal(correctCandidates(['t'], new Set(), 'i ', undefined, undefined, ' 1')[0], '+');
+});
+
+test('negative cases keep keywords, non-infix letters, and [H|T] intact', () => {
+  const kwDoc = buildVocabulary('for (x in items) { return c; }');
+  assert.deepEqual(correctCandidates(['for x in items'], kwDoc), ['for x in items']);
+  assert.deepEqual(correctCandidates(['return c'], kwDoc), ['return c']);
+  assert.deepEqual(correctCandidates(['a x in items'], kwDoc), ['a x in items']);
+
+  // A lone 1-char candidate outside infix position never snaps to a 1-letter variable.
+  assert.deepEqual(correctCandidates(['l'], buildVocabulary('int I = 1;')), ['l']);
+  assert.deepEqual(correctCandidates(['t'], buildVocabulary('int s = 1;'), 'int '), ['t']);
+
+  const prolog = buildVocabulary('len([], 0).\nlen([H|T], N) :- len(T, M), N is M + 1.\n');
+  assert.equal(correctCandidates(['LH1T]'], prolog, 'len(')[0], '[H|T]');
+});
+
+test('postContext matches brackets, prevents stealing closers, and bounds context length', () => {
+  const doc = buildVocabulary('foo(a, b); Z = [a, b, c];');
+  // Opener closed in postContext is rewarded.
+  assert.equal(correctCandidates(['fooCa, b'], doc, '', undefined, undefined, ')')[0], 'foo(a, b');
+  // Reading closer does not steal postContext's closer.
+  assert.deepEqual(correctCandidates(['cJ'], doc, 'Z = [a, b, ', undefined, undefined, ']'), ['cJ']);
+  assert.equal(correctCandidates(['cJ'], doc, 'Z = [a, b, ')[0], 'c]');
+  // Bracket beyond CORRECTION_CONTEXT_LENGTH does not affect scoring.
+  const farCloser = ' '.repeat(CORRECTION_CONTEXT_LENGTH) + ']';
+  assert.equal(correctCandidates(['cJ'], doc, 'Z = [a, b, ', undefined, undefined, farCloser)[0], 'c]');
+});
+
+test('postContext class transitions and boundary word joining guide ambiguous punctuation', () => {
+  const doc = buildVocabulary('call(x.bar, y, 1);\n'.repeat(40));
+  assert.equal(correctCandidates(['x.'], doc, 'call(a, ', undefined, undefined, ' 1);')[0], 'x,');
+  assert.equal(correctCandidates(['x,'], doc, 'call(', undefined, undefined, 'bar, y, 1);')[0], 'x.');
+
+  const joinDoc = buildVocabulary('getValue(alpha);');
+  assert.equal(correctCandidates(['va1'], joinDoc, 'get', undefined, undefined, 'ue(alpha);')[0], 'Val');
 });

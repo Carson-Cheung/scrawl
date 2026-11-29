@@ -175,6 +175,10 @@ export class PadViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
         if (controller.signal.aborted) {
           return;
         }
+        const endCursor = editor.selection.end;
+        const postContext = document.getText(
+          new vscode.Range(endCursor, document.positionAt(document.offsetAt(endCursor) + CORRECTION_CONTEXT_LENGTH)),
+        );
         candidates = correctCandidates(
           recognized,
           this.vocabulary.get(document.uri.toString(), document.version, () => document.getText(), document.languageId),
@@ -186,6 +190,7 @@ export class PadViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
           ),
           hints,
           scores,
+          postContext,
         );
       } else {
         candidates = recognized.slice(0, 8);

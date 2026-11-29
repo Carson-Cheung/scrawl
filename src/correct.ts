@@ -106,6 +106,11 @@ const SWAPS: Array<[string, string, number]> = [
   ['t', '+', 0.35],
   ['x', '*', 0.35],
   ['v', '/', 0.4],
+  ['c', '<', 0.35],
+  ['C', '<', 0.4],
+  ['(', '<', 0.35],
+  [')', '>', 0.35],
+  ['7', '>', 0.4],
   ['u', 'n', 0.35],
   ['r', 'v', 0.35],
   ['=', '-', 0.35],
@@ -129,8 +134,88 @@ for (const [a, b, cost] of SWAPS) {
 const OPENERS = '([{';
 const CLOSER_OF: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
 
+const BINARY_OPS = new Set(['+', '*', '/', '<', '>', '|']);
+const INFIX_OPS = new Set(['+', '*', '/', '<', '>']);
+const AMBIGUOUS_INFIX_CHARS = new Set(['t', 'x', 'v', 'c', '7']);
+const INSIDE_WORD_SWAPPED_OP_PENALTY = 2.5;
+const INSIDE_WORD_RAW_OP_PENALTY = 0.8;
+const DANGLING_OP_SWAP_PENALTY = 1.0;
+const BRACKET_TO_OP_PENALTY = 0.8;
+const INFIX_LETTER_PENALTY = 1.0;
+const INFIX_OP_REWARD = 0.45;
+const POST_MODEL_CLASSES = 3;
+
+const LEFT_NON_OPERAND_KEYWORDS = new Set([
+  'return',
+  'throw',
+  'case',
+  'yield',
+  'await',
+  'typeof',
+  'delete',
+  'void',
+  'new',
+  'in',
+  'of',
+  'is',
+  'not',
+  'and',
+  'or',
+  'int',
+  'float',
+  'double',
+  'char',
+  'long',
+  'short',
+  'bool',
+  'boolean',
+  'var',
+  'let',
+  'const',
+  'val',
+  'def',
+  'fn',
+  'func',
+  'function',
+  'class',
+  'struct',
+  'enum',
+  'import',
+  'from',
+  'export',
+  'package',
+  'else',
+  'elif',
+  'if',
+  'while',
+  'for',
+  'do',
+]);
+
+const RIGHT_NON_OPERAND_KEYWORDS = new Set(['in', 'of', 'is', 'then', 'do', 'else', 'and', 'or', 'as']);
+
 function isAlnum(ch: string): boolean {
-  return /[A-Za-z0-9_]/.test(ch);
+  if (ch.length !== 1) {
+    return false;
+  }
+  const c = ch.charCodeAt(0);
+  return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 95;
+}
+
+function isLetter(ch: string): boolean {
+  if (ch.length !== 1) {
+    return false;
+  }
+  const c = ch.charCodeAt(0);
+  return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95;
+}
+
+function isDigit(ch: string): boolean {
+  if (ch.length !== 1) {
+    return false;
+  }
+  const c = ch.charCodeAt(0);
+  return c >= 48 && c <= 57;
 }
 
 /**
@@ -138,10 +223,10 @@ function isAlnum(ch: string): boolean {
  * so that the model learns shapes like `a(a, a)` rather than spellings.
  */
 function classOf(ch: string, inIdentifier: boolean): string {
-  if (/[A-Za-z_]/.test(ch)) {
+  if (isLetter(ch)) {
     return 'a';
   }
-  if (/[0-9]/.test(ch)) {
+  if (isDigit(ch)) {
     return inIdentifier ? 'a' : '0';
   }
   if (ch === ' ' || ch === '\t') {
@@ -475,7 +560,18 @@ interface Fix {
   start: number;
   text: string;
   word: string | undefined;
+  invented?: boolean;
+  reward?: number;
   next: Fix | undefined;
+}
+
+/** Provenance of a binary operator emitted into `State.out`. */
+type OpKind = 'fromLetter' | 'fromDigit' | 'fromBracket' | 'raw';
+
+interface OpMark {
+  pos: number;
+  kind: OpKind;
+  next: OpMark | undefined;
 }
 
 interface State {
@@ -496,6 +592,11 @@ interface State {
   /** A space was just dropped, so the next letter continues the current word. */
   joining: boolean;
   fixes: Fix | undefined;
+  opMarks: OpMark | undefined;
+  leadCost: number;
+  trailStart: number;
+  trailEnd: number;
+  trailCost: number;
   /** Search order: score so far plus a guess for the unfinished word. */
   key: number;
 }
@@ -544,40 +645,57 @@ interface Search {
   /** Vocabulary scans still allowed in this call. */
   lookups: number;
   commaSpace: boolean;
+  preTail: string;
+  post: string;
+  postHead: string;
+  preFrag: string;
+  postFrag: string;
+  postClosers: string;
+}
+
+function recordTokenCost(s: State, tokLen: number, delta: number): void {
+  s.cost += delta;
+  if (s.tokStart === 0) {
+    s.leadCost = delta;
+  }
+  s.trailStart = s.tokStart;
+  s.trailEnd = s.tokStart + tokLen;
+  s.trailCost = delta;
 }
 
 function finishToken(s: State, q: Search): void {
   const tok = s.tok;
   s.tok = '';
   if (s.guard && tok.length === 1) {
+    recordTokenCost(s, tok.length, 0);
     return;
   }
   if (/^\d+$/.test(tok)) {
-    if (q.vocab.has(tok)) {
-      s.cost -= KNOWN_NUMBER_REWARD;
-    }
+    const delta = q.vocab.has(tok) ? -KNOWN_NUMBER_REWARD : 0;
+    recordTokenCost(s, tok.length, delta);
     return;
   }
-  if (s.fromDigit && tok.length === 1) {
-    s.cost += DIGIT_TO_LETTER_COST;
-  }
+  let delta = s.fromDigit && tok.length === 1 ? DIGIT_TO_LETTER_COST : 0;
   if (q.vocab.has(tok) || q.hintSet?.has(tok)) {
-    s.cost -= reward(tok);
+    delta -= reward(tok);
+    recordTokenCost(s, tok.length, delta);
     return;
   }
   const lower = tok.toLowerCase();
   const word = q.index.byLower.get(lower) ?? q.hintIndex?.byLower.get(lower);
   if (word !== undefined) {
-    s.cost += confusionDistance(tok, word) - reward(word);
+    delta += confusionDistance(tok, word) - reward(word);
     s.fixes = { start: s.tokStart, text: tok, word, next: s.fixes };
+    recordTokenCost(s, tok.length, delta);
     return;
   }
-  s.cost += unknownCost(tok) + (s.invented ? INVENTED_COST : 0);
-  s.fixes = { start: s.tokStart, text: tok, word: undefined, next: s.fixes };
+  delta += unknownCost(tok) + (s.invented ? INVENTED_COST : 0);
+  s.fixes = { start: s.tokStart, text: tok, word: undefined, invented: s.invented || undefined, next: s.fixes };
+  recordTokenCost(s, tok.length, delta);
 }
 
-/** Where a substituted letter came from: a digit or a punctuation mark. */
-type Origin = 'digit' | 'mark' | undefined;
+/** Where an emitted character came from: kept raw, or swapped from a digit, letter, bracket or mark. */
+type Origin = 'raw' | 'digit' | 'letter' | 'bracket' | 'mark' | undefined;
 
 function emit(s: State, ch: string, guarded: boolean, q: Search, origin: Origin = undefined): void {
   const alnum = isAlnum(ch);
@@ -594,11 +712,22 @@ function emit(s: State, ch: string, guarded: boolean, q: Search, origin: Origin 
     s.tok += ch;
     s.guard ||= guarded;
     s.fromDigit ||= origin === 'digit';
-    s.invented ||= origin === 'mark';
+    s.invented ||= origin === 'mark' || origin === 'bracket';
   } else if (s.tok !== '') {
     finishToken(s, q);
   }
   s.joining = false;
+  if (BINARY_OPS.has(ch) && (origin === 'letter' || origin === 'digit' || origin === 'bracket' || origin === 'raw')) {
+    const kind: OpKind =
+      origin === 'letter'
+        ? 'fromLetter'
+        : origin === 'digit'
+          ? 'fromDigit'
+          : origin === 'bracket'
+            ? 'fromBracket'
+            : 'raw';
+    s.opMarks = { pos: s.out.length, kind, next: s.opMarks };
+  }
   if (q.model && q.commaSpace && cls !== ' ' && cls !== '\n' && s.out.endsWith(',')) {
     // The space is added when the reading is written out, so judge the reading with it.
     s.model += q.model.cost(s.ctx, ' ');
@@ -643,6 +772,25 @@ function openBrackets(text: string): string {
   return stack.slice(-20);
 }
 
+/** Closing brackets in `text` that are not matched by an earlier opener inside `text`. */
+function unmatchedClosers(text: string): string {
+  let stack = '';
+  let unmatched = '';
+  for (const ch of text) {
+    if (OPENERS.includes(ch)) {
+      stack += ch;
+    } else if (CLOSER_OF[ch]) {
+      if (stack.endsWith(CLOSER_OF[ch])) {
+        stack = stack.slice(0, -1);
+      } else {
+        stack = '';
+        unmatched += ch;
+      }
+    }
+  }
+  return unmatched.slice(0, 20);
+}
+
 function startState(preContext: string): State {
   const classes = classSequence(preContext, '\n');
   const ctx = ('\n\n' + classes.slice(-2).join('')).slice(-2);
@@ -661,14 +809,235 @@ function startState(preContext: string): State {
     fromDigit: false,
     joining: false,
     fixes: undefined,
+    opMarks: undefined,
+    leadCost: 0,
+    trailStart: 0,
+    trailEnd: 0,
+    trailCost: 0,
     key: 0,
   };
 }
 
-/** A lone l, I, 1 or i between brackets, or any standalone 1-char candidate, is left alone. */
-function guardedPositions(candidate: string): Set<number> {
+function identifierBefore(text: string, pos: number): string {
+  let start = pos;
+  while (start > 0 && isAlnum(text[start - 1])) {
+    start--;
+  }
+  return text.slice(start, pos);
+}
+
+function identifierAfter(text: string, pos: number): string {
+  let end = pos + 1;
+  while (end < text.length && isAlnum(text[end])) {
+    end++;
+  }
+  return text.slice(pos + 1, end);
+}
+
+function isKnownIdent(word: string, q: Search): boolean {
+  if (q.vocab.has(word) || q.hintSet?.has(word)) {
+    return true;
+  }
+  const lower = word.toLowerCase();
+  return q.index.byLower.has(lower) || q.hintIndex?.byLower.has(lower) === true;
+}
+
+/** True when `full[pos]` is a single token surrounded by spaces between two operands. */
+function isInfixPosition(full: string, pos: number): boolean {
+  if (pos <= 0 || pos >= full.length - 1) {
+    return false;
+  }
+  if ((full[pos - 1] !== ' ' && full[pos - 1] !== '\t') || (full[pos + 1] !== ' ' && full[pos + 1] !== '\t')) {
+    return false;
+  }
+  let leftEnd = pos - 1;
+  while (leftEnd >= 0 && (full[leftEnd] === ' ' || full[leftEnd] === '\t')) {
+    leftEnd--;
+  }
+  if (leftEnd < 0 || !/[A-Za-z0-9_)\]]/.test(full[leftEnd])) {
+    return false;
+  }
+  if (isAlnum(full[leftEnd])) {
+    const leftWord = identifierBefore(full, leftEnd + 1);
+    if (LEFT_NON_OPERAND_KEYWORDS.has(leftWord)) {
+      return false;
+    }
+  }
+  let rightStart = pos + 1;
+  while (rightStart < full.length && (full[rightStart] === ' ' || full[rightStart] === '\t')) {
+    rightStart++;
+  }
+  if (rightStart >= full.length || !/[A-Za-z0-9_(]/.test(full[rightStart])) {
+    return false;
+  }
+  if (isLetter(full[rightStart])) {
+    const rightWord = identifierAfter(full, rightStart - 1);
+    if (RIGHT_NON_OPERAND_KEYWORDS.has(rightWord)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function opMarkAt(marks: OpMark | undefined, pos: number): OpMark | undefined {
+  for (let m = marks; m; m = m.next) {
+    if (m.pos === pos) {
+      return m;
+    }
+  }
+  return undefined;
+}
+
+function applyOperatorRules(done: State, q: Search): void {
+  const out = done.out;
+  if (out.length === 0) {
+    return;
+  }
+  let full: string | undefined;
+  const offset = q.preTail.length;
+  for (let j = 0; j < out.length; j++) {
+    const ch = out[j];
+    const isOp = BINARY_OPS.has(ch);
+    if (!isOp && !AMBIGUOUS_INFIX_CHARS.has(ch)) {
+      continue;
+    }
+    if (full === undefined) {
+      full = q.preTail + out + q.postHead;
+    }
+    const pos = offset + j;
+    const mark = isOp ? opMarkAt(done.opMarks, j) : undefined;
+    const betweenLetters = isOp && isLetter(full[pos - 1] ?? '') && isLetter(full[pos + 1] ?? '');
+    if (mark && betweenLetters) {
+      const leftWord = identifierBefore(full, pos);
+      const rightWord = identifierAfter(full, pos);
+      if (!isKnownIdent(leftWord, q) || !isKnownIdent(rightWord, q)) {
+        if (mark.kind === 'fromLetter') {
+          done.cost += INSIDE_WORD_SWAPPED_OP_PENALTY;
+        } else if (mark.kind === 'raw') {
+          done.cost += INSIDE_WORD_RAW_OP_PENALTY;
+        }
+      }
+    }
+    if (isInfixPosition(full, pos)) {
+      if (AMBIGUOUS_INFIX_CHARS.has(ch)) {
+        done.cost += INFIX_LETTER_PENALTY;
+      } else if (INFIX_OPS.has(ch)) {
+        done.cost -= INFIX_OP_REWARD;
+      }
+    } else if (mark?.kind === 'fromBracket') {
+      done.cost += BRACKET_TO_OP_PENALTY;
+    } else if (!betweenLetters && (mark?.kind === 'fromLetter' || mark?.kind === 'fromDigit')) {
+      done.cost += DANGLING_OP_SWAP_PENALTY;
+    }
+  }
+}
+
+function applyPostContextModel(done: State, q: Search): void {
+  if (!q.model || q.post === '') {
+    return;
+  }
+  let ctx = done.ctx;
+  let inIdentifier = ctx[1] === 'a';
+  let scored = 0;
+  for (const ch of q.post) {
+    const cls = classOf(ch, inIdentifier);
+    inIdentifier = cls === 'a';
+    if (!collapses(ctx[1], cls)) {
+      done.model += q.model.cost(ctx, cls);
+      ctx = ctx[1] + cls;
+      scored++;
+      if (scored >= POST_MODEL_CLASSES) {
+        break;
+      }
+    }
+  }
+}
+
+function applyPostContextBrackets(done: State, q: Search): void {
+  for (const ch of q.postClosers) {
+    if (done.stack.endsWith(CLOSER_OF[ch])) {
+      done.stack = done.stack.slice(0, -1);
+      if (done.own > 0) {
+        done.own--;
+      } else {
+        done.cost -= CLOSE_REWARD;
+      }
+    } else {
+      done.cost += MISMATCH_COST;
+    }
+  }
+}
+
+function withoutFixAt(fixes: Fix | undefined, start: number, replacement?: Fix): Fix | undefined {
+  if (!fixes) {
+    return replacement;
+  }
+  if (fixes.start === start) {
+    return replacement ? { ...replacement, next: fixes.next } : fixes.next;
+  }
+  const rest = withoutFixAt(fixes.next, start, replacement);
+  if (rest === fixes.next) {
+    return fixes;
+  }
+  return { ...fixes, next: rest };
+}
+
+function joinBoundaryToken(
+  done: State,
+  start: number,
+  text: string,
+  oldCost: number,
+  preFrag: string,
+  postFrag: string,
+  q: Search,
+): void {
+  const joined = preFrag + text + postFrag;
+  if (/^\d+$/.test(joined)) {
+    if (q.vocab.has(joined)) {
+      done.cost += -KNOWN_NUMBER_REWARD - oldCost;
+      done.fixes = withoutFixAt(done.fixes, start);
+    }
+    return;
+  }
+  if (q.vocab.has(joined) || q.hintSet?.has(joined)) {
+    done.cost += -reward(joined) - oldCost;
+    done.fixes = withoutFixAt(done.fixes, start);
+    return;
+  }
+  const lower = joined.toLowerCase();
+  const word = q.index.byLower.get(lower) ?? q.hintIndex?.byLower.get(lower);
+  if (word !== undefined && word.startsWith(preFrag) && word.endsWith(postFrag)) {
+    const mid = word.slice(preFrag.length, word.length - postFrag.length);
+    const fix: Fix = { start, text, word: mid, reward: reward(word), next: undefined };
+    done.cost += confusionDistance(text, mid) - reward(word) - oldCost;
+    done.fixes = withoutFixAt(done.fixes, start, fix);
+  }
+}
+
+function applyBoundaryWordJoining(done: State, q: Search): void {
+  if ((q.preFrag === '' && q.postFrag === '') || done.out === '') {
+    return;
+  }
+  const leadMatch = /^[A-Za-z0-9_]+/.exec(done.out);
+  const trailMatch = /[A-Za-z0-9_]+$/.exec(done.out);
+  if (leadMatch && trailMatch && leadMatch[0].length === done.out.length) {
+    joinBoundaryToken(done, 0, done.out, done.leadCost, q.preFrag, q.postFrag, q);
+    return;
+  }
+  if (q.preFrag !== '' && leadMatch) {
+    joinBoundaryToken(done, 0, leadMatch[0], done.leadCost, q.preFrag, '', q);
+  }
+  if (q.postFrag !== '' && trailMatch && done.trailEnd === done.out.length) {
+    joinBoundaryToken(done, done.trailStart, trailMatch[0], done.trailCost, '', q.postFrag, q);
+  }
+}
+
+/** A lone l, I, 1 or i between brackets, or any standalone 1-char candidate, is left alone (except infix swaps). */
+function guardedPositions(candidate: string, pre = '', post = ''): { guarded: Set<number>; infixGuarded: Set<number> } {
   const guarded = new Set<number>();
+  const infixGuarded = new Set<number>();
   const lone = candidate.trim().length === 1;
+  const full = lone ? pre + candidate + post : '';
   for (const match of candidate.matchAll(/[A-Za-z0-9_]+/g)) {
     const i = match.index ?? 0;
     if (
@@ -677,9 +1046,12 @@ function guardedPositions(candidate: string): Set<number> {
         (/[lI1i]/.test(match[0]) && /[([{]/.test(candidate[i - 1] ?? '') && /[)\]}]/.test(candidate[i + 1] ?? '')))
     ) {
       guarded.add(i);
+      if (lone && isInfixPosition(full, pre.length + i)) {
+        infixGuarded.add(i);
+      }
     }
   }
-  return guarded;
+  return { guarded, infixGuarded };
 }
 
 function rankKey(s: State, q: Search): number {
@@ -695,6 +1067,10 @@ function finish(s: State, q: Search): State {
   if (done.tok !== '') {
     finishToken(done, q);
   }
+  applyBoundaryWordJoining(done, q);
+  applyOperatorRules(done, q);
+  applyPostContextModel(done, q);
+  applyPostContextBrackets(done, q);
   done.cost += UNCLOSED_COST * done.own;
   done.key = rankKey(done, q);
   return done;
@@ -703,12 +1079,18 @@ function finish(s: State, q: Search): State {
 function identity(candidate: string, start: State, guarded: Set<number>, q: Search): State {
   const s = clone(start);
   for (let i = 0; i < candidate.length; i++) {
-    emit(s, candidate[i], guarded.has(i), q);
+    emit(s, candidate[i], guarded.has(i), q, 'raw');
   }
   return finish(s, q);
 }
 
-function beamSearch(candidate: string, start: State, guarded: Set<number>, q: Search): State[] {
+function beamSearch(
+  candidate: string,
+  start: State,
+  guarded: Set<number>,
+  infixGuarded: Set<number>,
+  q: Search,
+): State[] {
   const n = candidate.length;
   const beams: Array<Map<string, State>> = Array.from({ length: n + 1 }, () => new Map());
   beams[0].set('', start);
@@ -724,22 +1106,30 @@ function beamSearch(candidate: string, start: State, guarded: Set<number>, q: Se
     beams[i] = new Map();
     const ch = candidate[i];
     const isGuarded = guarded.has(i);
-    const origin: Origin = /[0-9]/.test(ch) ? 'digit' : isAlnum(ch) ? undefined : 'mark';
+    const infixOnly = isGuarded && infixGuarded.has(i);
+    const swapOrigin: Origin = isDigit(ch) ? 'digit' : isLetter(ch) ? 'letter' : ch === '(' || ch === ')' ? 'bracket' : 'mark';
     for (const s of states) {
       const keep = clone(s);
-      emit(keep, ch, isGuarded, q);
+      emit(keep, ch, isGuarded, q, 'raw');
       offer(i + 1, keep);
-      if (isGuarded) {
+      if (isGuarded && !infixOnly) {
         continue;
       }
       for (const [to, cost] of swapsFrom.get(ch) ?? []) {
+        if (infixOnly && !INFIX_OPS.has(to)) {
+          continue;
+        }
         const next = clone(s);
         next.cost += cost;
         next.subs++;
         for (const c of to) {
-          emit(next, c, false, q, /[A-Za-z]/.test(c) ? origin : undefined);
+          const charOrigin = BINARY_OPS.has(c) || (isLetter(c) && c !== '_') ? swapOrigin : undefined;
+          emit(next, c, false, q, charOrigin);
         }
         offer(i + 1, next);
+      }
+      if (infixOnly) {
+        continue;
       }
       const pair = candidate.slice(i, i + 2);
       if (pair.length === 2) {
@@ -747,7 +1137,7 @@ function beamSearch(candidate: string, start: State, guarded: Set<number>, q: Se
           const next = clone(s);
           next.cost += cost;
           next.subs++;
-          emit(next, to, false, q);
+          emit(next, to, false, q, 'mark');
           offer(i + 2, next);
         }
       }
@@ -769,7 +1159,7 @@ function optimistic(s: State): number {
   let best = s.cost;
   for (let f = s.fixes; f; f = f.next) {
     if (f.word === undefined) {
-      best -= unknownCost(f.text) + MAX_REWARD;
+      best -= unknownCost(f.text) + (f.invented ? INVENTED_COST : 0) + MAX_REWARD;
     }
   }
   return best;
@@ -815,7 +1205,7 @@ function snap(s: State, q: Search): { text: string; cost: number } {
         continue;
       }
       word = match.word;
-      cost += match.cost - reward(word) - unknownCost(f.text);
+      cost += match.cost - reward(word) - unknownCost(f.text) - (f.invented ? INVENTED_COST : 0);
     }
     text = text.slice(0, f.start) + word + text.slice(f.start + f.text.length);
   }
@@ -827,7 +1217,7 @@ function asWritten(s: State): number {
   let cost = s.cost;
   for (let f = s.fixes; f; f = f.next) {
     if (f.word !== undefined) {
-      cost += unknownCost(f.text) - (confusionDistance(f.text, f.word) - reward(f.word));
+      cost += unknownCost(f.text) - (confusionDistance(f.text, f.word) - (f.reward ?? reward(f.word)));
     }
   }
   return cost;
@@ -923,12 +1313,30 @@ function changedWordsKnown(reading: string, candidate: string, q: Search): boole
   });
 }
 
+function hasOperatorPattern(candidates: string[], pre: string, post: string): boolean {
+  for (const cand of candidates) {
+    const full = pre + cand + post;
+    for (let i = 0; i < cand.length; i++) {
+      const pos = pre.length + i;
+      const ch = cand[i];
+      if (BINARY_OPS.has(ch) && isLetter(full[pos - 1] ?? '') && isLetter(full[pos + 1] ?? '')) {
+        return true;
+      }
+      if ((AMBIGUOUS_INFIX_CHARS.has(ch) || INFIX_OPS.has(ch) || ch === '(' || ch === ')') && isInfixPosition(full, pos)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export function correctCandidates(
   candidates: string[],
   vocab: Set<string>,
   preContext = '',
   hints?: Iterable<string>,
   scores?: number[],
+  postContext = '',
 ): string[] {
   const result: string[] = [];
   const seen = new Set<string>();
@@ -939,7 +1347,11 @@ export function correctCandidates(
     }
   };
   const builtHints = hints ? buildHintIndex(hints, vocab) : undefined;
-  if ((vocab.size > 0 || builtHints !== undefined) && candidates.length > 0) {
+  const pre = preContext.slice(-CORRECTION_CONTEXT_LENGTH);
+  const post = postContext.slice(0, CORRECTION_CONTEXT_LENGTH);
+  if ((vocab.size > 0 || builtHints !== undefined || hasOperatorPattern(candidates, pre, post)) && candidates.length > 0) {
+    const preFrag = /[A-Za-z0-9_]+$/.exec(pre)?.[0] ?? '';
+    const postFrag = /^[A-Za-z0-9_]+/.exec(post)?.[0] ?? '';
     const q: Search = {
       vocab,
       index: indexFor(vocab),
@@ -948,15 +1360,21 @@ export function correctCandidates(
       model: vocab instanceof Vocabulary ? vocab.model : undefined,
       lookups: MAX_LOOKUPS,
       commaSpace: vocab instanceof Vocabulary && vocab.commaSpace,
+      preTail: pre.slice(-64),
+      post,
+      postHead: post.slice(0, 64),
+      preFrag,
+      postFrag,
+      postClosers: unmatchedClosers(post),
     };
-    const start = startState(preContext.slice(-CORRECTION_CONTEXT_LENGTH));
+    const start = startState(pre);
     const originals = new Set(candidates);
     const pending: Array<{ s: State; rank: number; ceiling: number; extra: number; bound: number }> = [];
     let topOriginal = Infinity;
     const confidence = confidenceOf(scores, candidates.length);
     let topNeedsFix = false;
     candidates.forEach((candidate, rank) => {
-      const guarded = guardedPositions(candidate);
+      const { guarded, infixGuarded } = guardedPositions(candidate, pre, post);
       const base = identity(candidate, start, guarded, q);
       const baseScore = asWritten(base) + MODEL_WEIGHT * base.model;
       if (rank === 0) {
@@ -965,7 +1383,8 @@ export function correctCandidates(
       }
       const own = baseScore + rankPrior(confidence, rank);
       const ceiling = Math.min(own, topOriginal);
-      const states = candidate.length <= MAX_SEARCH_LENGTH ? beamSearch(candidate, start, guarded, q).slice(0, FINAL_READINGS) : [];
+      const states =
+        candidate.length <= MAX_SEARCH_LENGTH ? beamSearch(candidate, start, guarded, infixGuarded, q).slice(0, FINAL_READINGS) : [];
       states.push(base);
       for (const s of states) {
         const extra = MODEL_WEIGHT * s.model + rankPrior(confidence, rank) + 0.01 * s.subs;
