@@ -24,7 +24,7 @@ export interface RecognitionRequest {
 
 export interface Recognizer {
   /** Stable id used in the `scrawl.engine` setting. */
-  readonly id: 'google' | 'windows';
+  readonly id: 'google' | 'windows' | 'personal';
   /**
    * Returns candidate texts, best first. Empty array when nothing was recognized.
    * Throws a RecognitionError for anything the user should see.

@@ -3,7 +3,7 @@ import type { FontSettings } from './messages';
 import { resolveLineHeight } from './placement';
 
 export interface ScrawlConfig {
-  engine: 'google' | 'windows';
+  engine: 'google' | 'windows' | 'personal';
   language: string;
   recognizeDelay: number;
   autoInsert: boolean;
@@ -12,7 +12,8 @@ export interface ScrawlConfig {
 
 export function getConfig(): ScrawlConfig {
   const c = vscode.workspace.getConfiguration('scrawl');
-  const engine = c.get<string>('engine') === 'windows' ? 'windows' : 'google';
+  const rawEngine = c.get<string>('engine');
+  const engine = rawEngine === 'windows' || rawEngine === 'personal' ? rawEngine : 'google';
   const symbols = (c.get<unknown[]>('symbols') ?? []).filter((s): s is string => typeof s === 'string' && s.length > 0);
   return {
     engine,

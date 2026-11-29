@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { ErrorReporter } from './errors';
 import { HistoryService } from './historyService';
 import { PadViewProvider } from './pad';
+import { registerPersonalEngine } from './personal/commands';
 import { RecognizerService } from './recognizers';
 import { WriteOnFileManager } from './writeOnFile';
 
@@ -17,6 +18,7 @@ export function activate(context: vscode.ExtensionContext): void {
     history,
     files,
     pad,
+    registerPersonalEngine(context),
     vscode.window.registerWebviewViewProvider(PadViewProvider.viewType, pad, {
       webviewOptions: { retainContextWhenHidden: true },
     }),

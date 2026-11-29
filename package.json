@@ -22,6 +22,22 @@
       {
         "command": "scrawl.openPad",
         "title": "Scrawl: Open Quick Pad"
+      },
+      {
+        "command": "scrawl.trainPersonal",
+        "title": "Scrawl: Train Personal Handwriting"
+      },
+      {
+        "command": "scrawl.exportSamples",
+        "title": "Scrawl: Export Handwriting Samples"
+      },
+      {
+        "command": "scrawl.importSamples",
+        "title": "Scrawl: Import Handwriting Samples"
+      },
+      {
+        "command": "scrawl.resetPersonal",
+        "title": "Scrawl: Reset Personal Handwriting"
       }
     ],
     "keybindings": [
@@ -69,11 +85,13 @@
           "type": "string",
           "enum": [
             "google",
-            "windows"
+            "windows",
+            "personal"
           ],
           "enumDescriptions": [
             "Accurate, needs internet. Drawings are sent to Google.",
-            "Offline, uses Windows handwriting recognition. Windows only."
+            "Offline, uses Windows handwriting recognition. Windows only.",
+            "Offline, trained on your own handwriting. Run 'Scrawl: Train Personal Handwriting' first."
           ],
           "default": "google",
           "description": "Handwriting recognition engine."
@@ -93,6 +111,13 @@
           "type": "boolean",
           "default": false,
           "description": "Insert the top candidate without asking."
+        },
+        "scrawl.personal.samplesPerChar": {
+          "type": "number",
+          "default": 10,
+          "minimum": 3,
+          "maximum": 50,
+          "description": "How many samples of each character the personal handwriting training asks for."
         },
         "scrawl.symbols": {
           "type": "array",
@@ -125,7 +150,7 @@
     "vscode:prepublish": "npm run build",
     "build": "tsc -p . --noEmit && esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/extension.js",
     "watch": "esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/extension.js --sourcemap --watch",
-    "test": "tsc -p . && node --test out/test/google.test.js out/test/placement.test.js out/test/correct.test.js out/test/history.test.js",
+    "test": "tsc -p . && node --test out/test/google.test.js out/test/placement.test.js out/test/correct.test.js out/test/history.test.js out/test/personal-features.test.js out/test/personal-segment.test.js out/test/personal-mlp.test.js out/test/personal-store.test.js out/test/personal-e2e.test.js",
     "package": "vsce package --allow-missing-repository"
   },
   "devDependencies": {

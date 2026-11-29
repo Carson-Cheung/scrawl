@@ -8,7 +8,16 @@ export class ErrorReporter {
     const message = error instanceof Error ? error.message : String(error);
     if (!this.shown.has(message)) {
       this.shown.add(message);
-      void vscode.window.showErrorMessage(`Scrawl: ${message}`);
+      const action = (error as { action?: { title: string; command: string } } | null)?.action;
+      if (action) {
+        void vscode.window.showErrorMessage(`Scrawl: ${message}`, action.title).then((choice) => {
+          if (choice === action.title) {
+            void vscode.commands.executeCommand(action.command);
+          }
+        });
+      } else {
+        void vscode.window.showErrorMessage(`Scrawl: ${message}`);
+      }
     }
     return message;
   }

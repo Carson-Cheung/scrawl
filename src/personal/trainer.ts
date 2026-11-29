@@ -1,0 +1,234 @@
+import * as vscode from 'vscode';
+import { PersonalModel } from './model';
+import {
+  deleteModelFile,
+  emptySampleFile,
+  readModelFile,
+  readSampleFile,
+  SampleFile,
+  StoredPractice,
+  StoredSample,
+  toTrainingData,
+  writeModelFile,
+  writeSampleFile,
+} from './store';
+import { trainPersonalModel } from './train';
+
+/** Quiet time after the last new sample before retraining starts. */
+const TRAIN_DELAY_MS = 5000;
+const SAVE_DELAY_MS = 1000;
+const DONE_MESSAGE_MS = 6000;
+
+export interface TrainingState {
+  active: boolean;
+  fraction: number;
+  message: string;
+}
+
+/**
+ * Owns the samples file and the model: saves samples as they come in,
+ * retrains in the background when they change and shows progress in the
+ * status bar. Training yields to the event loop every few milliseconds, so
+ * the extension host stays responsive without a worker.
+ */
+export class PersonalTrainer implements vscode.Disposable {
+  private file: SampleFile = emptySampleFile();
+  private loading: Promise<void> | undefined;
+  private loadError: Error | undefined;
+  private current: PersonalModel | undefined;
+  private saveTimer: NodeJS.Timeout | undefined;
+  private trainTimer: NodeJS.Timeout | undefined;
+  private hideTimer: NodeJS.Timeout | undefined;
+  private abort: AbortController | undefined;
+  private running: Promise<void> | undefined;
+  private readonly status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 0);
+  private readonly changed = new vscode.EventEmitter<void>();
+  private readonly trained = new vscode.EventEmitter<PersonalModel | undefined>();
+  private readonly progress = new vscode.EventEmitter<TrainingState>();
+  readonly onDidChangeSamples = this.changed.event;
+  readonly onDidTrain = this.trained.event;
+  readonly onDidProgress = this.progress.event;
+
+  constructor(readonly dir: string) {
+    this.status.name = 'Scrawl personal engine';
+  }
+
+  /** Reads the samples and model the first time anything needs them. */
+  ready(): Promise<void> {
+    this.loading ??= (async () => {
+      try {
+        this.file = await readSampleFile(this.dir);
+      } catch (err) {
+        this.loadError = err instanceof Error ? err : new Error(String(err));
+      }
+      const json = await readModelFile(this.dir);
+      this.current = json ? new PersonalModel(json) : undefined;
+    })();
+    return this.loading;
+  }
+
+  get model(): PersonalModel | undefined {
+    return this.current;
+  }
+
+  get samples(): readonly StoredSample[] {
+    return this.file.samples;
+  }
+
+  get practice(): readonly StoredPractice[] {
+    return this.file.practice;
+  }
+
+  get snapshot(): SampleFile {
+    return { ...this.file, samples: [...this.file.samples], practice: [...this.file.practice] };
+  }
+
+  counts(): Map<string, number> {
+    const counts = new Map<string, number>();
+    for (const s of this.file.samples) {
+      counts.set(s.char, (counts.get(s.char) ?? 0) + 1);
+    }
+    return counts;
+  }
+
+  addSample(sample: StoredSample): void {
+    this.file.samples.push(sample);
+    this.onEdit();
+  }
+
+  removeSample(id: string): StoredSample | undefined {
+    const i = this.file.samples.findIndex((s) => s.id === id);
+    if (i < 0) {
+      return undefined;
+    }
+    const [removed] = this.file.samples.splice(i, 1);
+    this.onEdit();
+    return removed;
+  }
+
+  addPractice(entry: StoredPractice): void {
+    this.file.practice.push(entry);
+    this.onEdit();
+  }
+
+  /** Replaces every sample (import or reset), saves at once and retrains. */
+  async replaceAll(file: SampleFile): Promise<void> {
+    await this.ready();
+    this.loadError = undefined;
+    this.file = file;
+    await this.flush();
+    this.changed.fire();
+    await this.trainNow();
+  }
+
+  /** Writes pending changes to disk now. */
+  async flush(): Promise<void> {
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = undefined;
+    }
+    this.assertWritable();
+    await writeSampleFile(this.dir, this.file);
+  }
+
+  scheduleTraining(delay = TRAIN_DELAY_MS): void {
+    if (this.trainTimer) {
+      clearTimeout(this.trainTimer);
+    }
+    this.trainTimer = setTimeout(() => void this.trainNow(), delay);
+  }
+
+  /** Trains on the current samples, cancelling a run that is still going. */
+  async trainNow(): Promise<void> {
+    if (this.trainTimer) {
+      clearTimeout(this.trainTimer);
+      this.trainTimer = undefined;
+    }
+    this.abort?.abort();
+    await this.running?.catch(() => undefined);
+    const controller = new AbortController();
+    this.abort = controller;
+    const run = this.train(controller.signal);
+    this.running = run;
+    await run;
+  }
+
+  dispose(): void {
+    this.abort?.abort();
+    const unsaved = this.saveTimer !== undefined;
+    [this.saveTimer, this.trainTimer, this.hideTimer].forEach((t) => t && clearTimeout(t));
+    if (unsaved && !this.loadError) {
+      void writeSampleFile(this.dir, this.file).catch(() => undefined);
+    }
+    this.status.dispose();
+    this.changed.dispose();
+    this.trained.dispose();
+    this.progress.dispose();
+  }
+
+  private assertWritable(): void {
+    if (this.loadError) {
+      throw new Error(`Scrawl could not read the saved handwriting samples, so it will not overwrite them: ${this.loadError.message}`);
+    }
+  }
+
+  private onEdit(): void {
+    this.assertWritable();
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+    }
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = undefined;
+      writeSampleFile(this.dir, this.file).catch((err) => this.showError(err));
+    }, SAVE_DELAY_MS);
+    this.changed.fire();
+    this.scheduleTraining();
+  }
+
+  private async train(signal: AbortSignal): Promise<void> {
+    await this.ready();
+    if (this.file.samples.length === 0) {
+      await deleteModelFile(this.dir);
+      this.current = undefined;
+      this.trained.fire(undefined);
+      this.status.hide();
+      return;
+    }
+    const { samples, practice } = toTrainingData(this.snapshot);
+    if (this.hideTimer) {
+      clearTimeout(this.hideTimer);
+    }
+    const show = (fraction: number, message: string) => {
+      this.status.text = `$(sync~spin) Scrawl: training handwriting ${Math.round(fraction * 100)}%`;
+      this.status.tooltip = message;
+      this.status.show();
+      this.progress.fire({ active: true, fraction, message });
+    };
+    show(0, 'Preparing');
+    try {
+      const json = await trainPersonalModel(samples, practice, { signal, onProgress: show });
+      if (signal.aborted) {
+        return;
+      }
+      await writeModelFile(this.dir, json);
+      this.current = new PersonalModel(json);
+      const accuracy = json.accuracy ? ` (${Math.round(json.accuracy.heldOut * 100)}% on held-out samples)` : '';
+      this.status.text = `$(check) Scrawl: handwriting model ready${accuracy}`;
+      this.status.tooltip = `${json.sampleCount} samples, ${json.classes.length} characters`;
+      this.progress.fire({ active: false, fraction: 1, message: `Trained on ${json.sampleCount} samples${accuracy}.` });
+      this.trained.fire(this.current);
+      this.hideTimer = setTimeout(() => this.status.hide(), DONE_MESSAGE_MS);
+    } catch (err) {
+      this.status.hide();
+      if (signal.aborted) {
+        return;
+      }
+      this.progress.fire({ active: false, fraction: 0, message: 'Training failed.' });
+      this.showError(err);
+    }
+  }
+
+  private showError(err: unknown): void {
+    void vscode.window.showErrorMessage(`Scrawl: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}

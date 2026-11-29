@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { getConfig } from '../config';
+import { createPersonalRecognizer } from '../personal/recognizer';
 import { createGoogleRecognizer } from './google';
 import { RecognitionRequest, Recognizer } from './types';
 import { createWindowsRecognizer } from './windows';
@@ -11,10 +12,19 @@ export type EngineId = Recognizer['id'];
 
 export interface RecognizerContext {
   extensionPath: string;
+  /** Where the personal engine keeps its samples and model. */
+  storagePath: string;
 }
 
 export function createRecognizer(id: EngineId, ctx: RecognizerContext): Recognizer {
+  if (id === 'personal') {
+    return createPersonalRecognizer(ctx.storagePath);
+  }
   return id === 'windows' ? createWindowsRecognizer(ctx) : createGoogleRecognizer();
+}
+
+export function personalStoragePath(context: vscode.ExtensionContext): string {
+  return vscode.Uri.joinPath(context.globalStorageUri, 'personal').fsPath;
 }
 
 const NOTICE_KEY = 'scrawl.googleNoticeShown';
@@ -37,7 +47,10 @@ export class RecognizerService implements vscode.Disposable {
       this.reset();
     }
     if (!this.current) {
-      this.current = createRecognizer(config.engine, { extensionPath: this.context.extensionPath });
+      this.current = createRecognizer(config.engine, {
+        extensionPath: this.context.extensionPath,
+        storagePath: personalStoragePath(this.context),
+      });
     }
     if (config.engine === 'google') {
       this.showGoogleNotice();

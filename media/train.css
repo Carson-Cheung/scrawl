@@ -1,0 +1,153 @@
+/* Training panel */
+
+body {
+  background: var(--vscode-editor-background);
+  overflow: auto;
+}
+
+#tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--vscode-panel-border, var(--vscode-editorWidget-border, transparent));
+}
+
+#tabs [role='tab'] {
+  background: transparent;
+  color: var(--vscode-foreground);
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+}
+
+#tabs [role='tab'][aria-selected='true'] {
+  border-bottom-color: var(--vscode-focusBorder);
+}
+
+#training {
+  margin-left: auto;
+  color: var(--vscode-descriptionForeground);
+}
+
+main {
+  flex: 1;
+  padding: 12px 16px;
+}
+
+.view {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+#prompt-line,
+#snippet-line {
+  font-size: 1.6em;
+}
+
+.glyph {
+  display: inline-block;
+  min-width: 1ch;
+  padding: 0 0.2em;
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-size: 2em;
+  font-weight: bold;
+  line-height: 1;
+  border-radius: 3px;
+  background: var(--vscode-textCodeBlock-background, transparent);
+}
+
+.glyph-small {
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-weight: bold;
+  white-space: pre;
+}
+
+#count,
+#prompt-name,
+.hint,
+.note,
+#overall,
+#footer {
+  color: var(--vscode-descriptionForeground);
+}
+
+.hint {
+  margin: 0;
+  max-width: 60em;
+}
+
+.writing {
+  position: relative;
+  border: 1px solid var(--vscode-input-border, var(--vscode-panel-border, #888));
+  border-radius: 3px;
+  background: var(--vscode-input-background, transparent);
+}
+
+.writing canvas {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+
+button.primary,
+#pcands button.cand {
+  color: var(--vscode-button-foreground);
+  background: var(--vscode-button-background);
+}
+
+button.primary:hover,
+#pcands button.cand:hover {
+  background: var(--vscode-button-hoverBackground);
+}
+
+#pcands button.cand {
+  font-family: var(--vscode-editor-font-family, monospace);
+  white-space: pre;
+}
+
+#pcands .note {
+  align-self: center;
+}
+
+#ptext {
+  flex: 1 1 16em;
+  min-width: 8em;
+  padding: 3px 6px;
+  border: 1px solid var(--vscode-input-border, transparent);
+  border-radius: 2px;
+  color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background);
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-size: inherit;
+}
+
+#paused,
+#done {
+  padding: 8px 0;
+}
+
+#acc {
+  border-collapse: collapse;
+  max-width: 40em;
+}
+
+#acc th,
+#acc td {
+  padding: 2px 12px 2px 0;
+  text-align: left;
+}
+
+#acc .glyph-cell {
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-weight: bold;
+}
+
+#acc tr.weak td {
+  color: var(--vscode-errorForeground);
+}
+
+#footer {
+  padding: 6px 16px;
+  border-top: 1px solid var(--vscode-panel-border, var(--vscode-editorWidget-border, transparent));
+}
