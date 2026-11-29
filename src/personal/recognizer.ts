@@ -62,6 +62,7 @@ export function createPersonalRecognizer(storageDir: string): Recognizer {
         model,
         request.strokes.map((s) => ({ x: s.x, y: s.y })),
         MAX_CANDIDATES,
+        request.xHeightHint,
       );
     },
     dispose(): void {

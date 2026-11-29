@@ -182,13 +182,19 @@ function groupBoxes(atoms: readonly Atom[], steps: readonly { start: number; cou
   return steps.map((s) => ({ box: unionBox(atoms.slice(s.start, s.start + s.count).map((a) => a.box)), cls: s.cls }));
 }
 
-function prepare(model: PersonalModel, strokes: readonly Trace[]): { atoms: Atom[]; frame: Frame } | undefined {
+function prepare(
+  model: PersonalModel,
+  strokes: readonly Trace[],
+  xHeightHint?: number,
+): { atoms: Atom[]; frame: Frame } | undefined {
   const usable = strokes.filter((t) => t.x.length > 0);
   if (usable.length === 0) {
     return undefined;
   }
-  const rough = buildAtoms(strokes, model.geometry.xHeightPx);
-  const frame = initialFrame(rough, model.geometry);
+  const hasHint = xHeightHint !== undefined && Number.isFinite(xHeightHint) && xHeightHint > 0;
+  const geometry = hasHint ? { ...model.geometry, xHeightPx: xHeightHint } : model.geometry;
+  const rough = buildAtoms(strokes, geometry.xHeightPx);
+  const frame = initialFrame(rough, geometry);
   // Cutting depends on the x-height, so redo it with the drawing's own.
   return { atoms: buildAtoms(strokes, frame.xHeight), frame };
 }
@@ -199,8 +205,13 @@ function prepare(model: PersonalModel, strokes: readonly Trace[]): { atoms: Atom
  * or split is given the gap, and by whether gaps are spaces. The frame is
  * guessed first, then refitted to the best reading and the search repeated.
  */
-export function recognizeInk(model: PersonalModel, strokes: readonly Trace[], maxResults = 8): string[] {
-  const prepared = prepare(model, strokes);
+export function recognizeInk(
+  model: PersonalModel,
+  strokes: readonly Trace[],
+  maxResults = 8,
+  xHeightHint?: number,
+): string[] {
+  const prepared = prepare(model, strokes, xHeightHint);
   if (!prepared) {
     return [];
   }

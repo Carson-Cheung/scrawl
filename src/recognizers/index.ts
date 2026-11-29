@@ -41,6 +41,7 @@ export class RecognizerService implements vscode.Disposable {
     height: number,
     preContext: string,
     signal?: AbortSignal,
+    xHeightHint?: number,
   ): Promise<string[]> {
     const config = getConfig();
     if (this.current && this.current.id !== config.engine) {
@@ -55,7 +56,7 @@ export class RecognizerService implements vscode.Disposable {
     if (config.engine === 'google') {
       this.showGoogleNotice();
     }
-    return this.current.recognize({ strokes, width, height, language: config.language, preContext }, signal);
+    return this.current.recognize({ strokes, width, height, language: config.language, preContext, xHeightHint }, signal);
   }
 
   reset(): void {

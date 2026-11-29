@@ -288,12 +288,15 @@ class WriteOnFilePanel implements vscode.Disposable {
       const before = this.document.offsetAt(position);
       const textBefore = (length: number) =>
         this.document.getText(new vscode.Range(this.document.positionAt(Math.max(0, before - length)), position)) + plan.prefix;
+      const lineHeight = finiteOr(m?.lineHeight, 0);
+      const xHeightHint = lineHeight > 0 ? lineHeight * 0.75 : undefined;
       const recognized = await this.service.recognize(
         strokes,
         finiteOr(message.width, 0),
         finiteOr(message.height, 0),
         textBefore(PRE_CONTEXT_LENGTH).slice(-PRE_CONTEXT_LENGTH),
         controller.signal,
+        xHeightHint,
       );
       if (controller.signal.aborted) {
         return;

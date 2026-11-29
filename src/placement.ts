@@ -26,18 +26,21 @@ export interface Placement {
 }
 
 /**
- * Maps a drawing to a grid cell. The line is the one under the point where the
- * first stroke began, so large writing that spills over neighbouring lines
- * still lands where it was started; the column comes from the left edge of the
- * bounding box. The cell is not limited to the document: `planInsertion`
- * decides how to reach it.
+ * Maps a drawing to a grid cell. The line comes from the vertical midpoint of
+ * the bounding box (falling back to the starting point when bounds are absent)
+ * so tall strokes whose top pokes into the line above still land where most of
+ * the ink sits; the column comes from the left edge of the bounding box. The
+ * cell is not limited to the document: `planInsertion` decides how to reach it.
  */
 export function placeInk(bounds: InkBounds, start: InkPoint, metrics: PlacementMetrics): Placement {
   const { lineHeight, charWidth, paddingTop, textLeft } = metrics;
 
+  const hasBounds = Number.isFinite(bounds.minY) && Number.isFinite(bounds.maxY) && bounds.minY <= bounds.maxY;
+  const anchorY = hasBounds ? (bounds.minY + bounds.maxY) / 2 : start.y;
+
   let line = 0;
   if (lineHeight > 0) {
-    const raw = Math.floor((start.y - paddingTop) / lineHeight);
+    const raw = Math.floor((anchorY - paddingTop) / lineHeight);
     line = Number.isFinite(raw) ? Math.max(raw, 0) : 0;
   }
 

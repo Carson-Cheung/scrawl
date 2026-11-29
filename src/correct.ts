@@ -610,12 +610,17 @@ function startState(preContext: string): State {
   };
 }
 
-/** A lone l, I, 1 or i between brackets could be a variable or a stray stroke; leave it alone. */
+/** A lone l, I, 1 or i between brackets, or any standalone 1-char candidate, is left alone. */
 function guardedPositions(candidate: string): Set<number> {
   const guarded = new Set<number>();
+  const lone = candidate.trim().length === 1;
   for (const match of candidate.matchAll(/[A-Za-z0-9_]+/g)) {
     const i = match.index ?? 0;
-    if (match[0].length === 1 && /[lI1i]/.test(match[0]) && /[([{]/.test(candidate[i - 1] ?? '') && /[)\]}]/.test(candidate[i + 1] ?? '')) {
+    if (
+      match[0].length === 1 &&
+      (lone ||
+        (/[lI1i]/.test(match[0]) && /[([{]/.test(candidate[i - 1] ?? '') && /[)\]}]/.test(candidate[i + 1] ?? '')))
+    ) {
       guarded.add(i);
     }
   }
@@ -795,16 +800,22 @@ export function correctCandidates(candidates: string[], vocab: Set<string>, preC
     };
     const start = startState(preContext.slice(-CORRECTION_CONTEXT_LENGTH));
     const originals = new Set(candidates);
-    const pending: Array<{ s: State; rank: number; own: number; extra: number; bound: number }> = [];
+    const pending: Array<{ s: State; rank: number; ceiling: number; extra: number; bound: number }> = [];
+    let topOriginal = Infinity;
     candidates.forEach((candidate, rank) => {
       const guarded = guardedPositions(candidate);
       const base = identity(candidate, start, guarded, q);
-      const own = asWritten(base) + RANK_COST * rank;
+      const baseScore = asWritten(base) + MODEL_WEIGHT * base.model;
+      if (rank === 0) {
+        topOriginal = baseScore;
+      }
+      const own = baseScore + RANK_COST * rank;
+      const ceiling = Math.min(own, topOriginal);
       const states = candidate.length <= MAX_SEARCH_LENGTH ? beamSearch(candidate, start, guarded, q).slice(0, FINAL_READINGS) : [];
       states.push(base);
       for (const s of states) {
-        const extra = MODEL_WEIGHT * (s.model - base.model) + RANK_COST * rank + 0.01 * s.subs;
-        pending.push({ s, rank, own, extra, bound: optimistic(s) + extra });
+        const extra = MODEL_WEIGHT * s.model + RANK_COST * rank + 0.01 * s.subs;
+        pending.push({ s, rank, ceiling, extra, bound: optimistic(s) + extra });
       }
     });
     // Most promising first, so that hopeless readings are skipped before any vocabulary scan.
@@ -812,16 +823,17 @@ export function correctCandidates(candidates: string[], vocab: Set<string>, preC
     const slack = CORRECTION_MARGIN + VOTE_REWARD * (candidates.length - 1);
     const readings = new Map<string, { cost: number; sources: Set<number> }>();
     let best = Infinity;
-    for (const { s, rank, own, extra, bound } of pending) {
-      if (bound >= Math.min(own - EPSILON, best + slack)) {
+    for (const { s, rank, ceiling, extra, bound } of pending) {
+      if (bound >= Math.min(ceiling - EPSILON, best + slack)) {
         continue;
       }
       const snapped = snap(s, q);
       const cost = snapped.cost + extra;
-      if (originals.has(snapped.text) || cost >= own - EPSILON) {
+      if (originals.has(snapped.text) || cost >= ceiling - EPSILON) {
         continue;
       }
-      best = Math.min(best, cost);      const entry = readings.get(snapped.text);
+      best = Math.min(best, cost);
+      const entry = readings.get(snapped.text);
       if (!entry) {
         readings.set(snapped.text, { cost, sources: new Set([rank]) });
       } else {

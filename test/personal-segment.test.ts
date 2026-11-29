@@ -77,3 +77,12 @@ test('decoding turns a wide gap into a space', () => {
   assert.equal(recognizeInk(model, writeLine('ad', rng))[0], 'ad');
   assert.deepEqual(recognizeInk(model, []), []);
 });
+
+test('xHeightHint scales single-character recognition to a smaller line height', async () => {
+  const smallModel = new PersonalModel(await trainPersonalModel(synthSamples(6, 12, ['(', 'c', 'i']), [], { seed: 9 }));
+  const tallPrior = { ...smallModel.json, geometry: { ...smallModel.json.geometry, xHeightPx: 45 } };
+  const tallModel = new PersonalModel(tallPrior);
+  const paren = writeChar('(', 12, { baseline: 30, xHeight: 14 }, createRng(10));
+  const withHint = recognizeInk(tallModel, paren, 8, 14);
+  assert.equal(withHint[0], '(');
+});

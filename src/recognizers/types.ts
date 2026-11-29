@@ -20,6 +20,8 @@ export interface RecognitionRequest {
   language: string;
   /** Text just before the insertion point. Engines that cannot use it ignore it. */
   preContext?: string;
+  /** Expected x-height in canvas px when the drawing surface sets the line size. */
+  xHeightHint?: number;
 }
 
 export interface Recognizer {

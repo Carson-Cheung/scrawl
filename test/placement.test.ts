@@ -25,24 +25,25 @@ test('picks the line under the starting point', () => {
 });
 
 test('line boundaries', () => {
-  assert.equal(placeInk(box(50, 10, 60, 28), at(50, 29.9), metrics).line, 0);
-  assert.equal(placeInk(box(50, 10, 60, 48), at(50, 30), metrics).line, 1);
+  assert.equal(placeInk(box(50, 20, 60, 39.8), at(50, 29.9), metrics).line, 0);
+  assert.equal(placeInk(box(50, 20, 60, 40), at(50, 30), metrics).line, 1);
 });
 
-test('large writing spanning several lines goes where it started', () => {
-  // box covers lines 1..4 but the first stroke began on line 1
-  assert.equal(placeInk(box(50, 35, 200, 115), at(52, 40), metrics).line, 1);
+test('tall strokes starting slightly in the line above land on the line with most ink', () => {
+  // line 0 spans y 10..30, line 1 spans 30..50; stroke starts at y=27 but spans 27..49 (midpoint 38)
+  assert.equal(placeInk(box(50, 27, 65, 49), at(50, 27), metrics).line, 1);
+  // spanning lines 1..3 (35..85, midpoint 60) lands on line 2 (50..70)
+  assert.equal(placeInk(box(50, 35, 200, 85), at(52, 40), metrics).line, 2);
 });
 
-test('the bounding box height does not influence the line', () => {
-  const small = placeInk(box(50, 52, 60, 68), at(55, 55), metrics);
-  const big = placeInk(box(50, 52, 60, 200), at(55, 55), metrics);
-  assert.equal(small.line, big.line);
+test('degenerate bounds fall back to the starting point for the line', () => {
+  const withStart = placeInk(box(50, NaN, 60, NaN), at(55, 55), metrics);
+  assert.equal(withStart.line, 2);
 });
 
 test('lines above the document clamp to 0, lines below it are kept', () => {
   assert.equal(placeInk(box(50, -100, 60, -90), at(50, -100), metrics).line, 0);
-  assert.equal(placeInk(box(50, 900, 60, 950), at(50, 900), metrics).line, 44);
+  assert.equal(placeInk(box(50, 900, 60, 950), at(50, 900), metrics).line, 45);
 });
 
 test('column comes from the left edge in character widths', () => {

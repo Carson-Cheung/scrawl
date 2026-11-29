@@ -227,3 +227,11 @@ test('handles a 5k-word vocabulary quickly', () => {
   assert.ok(elapsed < 1500, `took ${elapsed}ms`);
   assert.ok(out.length >= 3);
 });
+
+test('lone brackets stay ahead of lookalike 1-letter variable names', () => {
+  const doc = buildVocabulary('for (int i = 0; i < n; i++) { sum += i; }');
+  assert.equal(correctCandidates(['(', '[', 'L', '{', 'l', '1'], doc, 'for ')[0], '(');
+  assert.equal(correctCandidates([')', '1', ']', '3'], doc, 'for ')[0], ')');
+  assert.equal(correctCandidates(['}', 'l', ']', '3'], doc, 'for ')[0], '}');
+  assert.equal(correctCandidates(['{', '(', 'l', '1'], doc, 'if (x) ')[0], '{');
+});
