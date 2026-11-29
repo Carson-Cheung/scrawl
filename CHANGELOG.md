@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased - personal engine
+
+- New `personal` engine: an offline recognizer trained on your own handwriting, written in TypeScript with no native parts or downloads.
+- **Scrawl: Train Personal Handwriting** opens a training panel that prompts one character at a time, lookalikes such as `C ( c`, `S s 5` and `, . '` first, and keeps progress between sittings. A Practice tab collects labelled snippets to learn your spacing, and an Accuracy tab shows held-out accuracy per character with a button to train the weak ones.
+- The engine retrains in the background when samples change and reports progress in the status bar.
+- **Scrawl: Export Handwriting Samples**, **Scrawl: Import Handwriting Samples** and **Scrawl: Reset Personal Handwriting** manage the samples.
+- New setting `scrawl.personal.samplesPerChar`.
+- Recognition errors can carry a button, used to open training when the personal engine is not trained yet.
+
 ## 0.4.0
 
 - Correction rereads whole candidates, not just single words: punctuation and digits that the engine took for letters (or the reverse) are swapped back, so `old(.5).` can become `OldC, S),`.

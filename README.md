@@ -34,11 +34,43 @@ Quick Pad symbols, Space, Newline and Backspace count as insertions. Undoing a B
 
 An insertion is only undone or redone when the text at that spot is still exactly what Scrawl put there. Edits made elsewhere in the file are accounted for; if you changed the inserted text itself, the toolbar shows "Can't undo: the text was changed since" and the file is left as it is.
 
+## Personal engine
+
+Handwriting engines are trained on prose, so code written with a mouse trips them up: `C` and `(`, `,` and `.`, `S` and `5`. The `personal` engine learns your own handwriting instead. It runs entirely offline, in the extension itself, with no downloads.
+
+### Training
+
+1. Run **Scrawl: Train Personal Handwriting**. A panel opens with a writing box.
+2. Write the character shown (for example "Write: C  (3/10)"), sitting on the solid baseline; small letters reach the dashed line. The sample is saved shortly after you stop writing, or press `Enter`. **Redo last** deletes the last sample and asks for it again, **Skip** leaves a character for later, and **Pause/Save** saves and trains right away.
+3. Characters that are easy to confuse in code come first (`C ( c`, `S s 5`, `O o 0`, `l I 1 |`, `, . '`, `: ;`, `[ L`, `] J` and more), so the engine is useful after a few minutes. Then come the rest of the letters, the digits and the code symbols. Each character is asked for `scrawl.personal.samplesPerChar` times (10 by default). Progress is saved after every sample, so you can train in several sittings.
+4. Set `scrawl.engine` to `personal`.
+
+The engine retrains in the background a few seconds after new samples come in, with progress in the status bar. Training takes a few seconds for about 1000 samples.
+
+The **Practice** tab asks you to write short snippets taken from the file you were editing (or built-in examples such as `cash(OldC, S),`) and shows what the engine reads. Correct the text if needed and press **Save**. Saved lines teach the engine your letter and word spacing and add more character samples.
+
+The **Accuracy** tab shows, per character, how many samples held out of training were recognized. Characters need at least 5 samples to be checked. **Train weak characters** asks for 5 more samples of each of the worst ones.
+
+If the engine is selected before it has been trained, recognition fails with a message and a button that opens the training panel.
+
+### How it works
+
+The strokes are grouped into candidate characters by how much they overlap horizontally, with alternative groupings considered (and wide connected strokes cut at their valleys for joined-up letters). Each candidate is classified by a small neural network, plus a nearest-neighbour comparison while there are few samples, using its shape and its size and position relative to the baseline, which is what separates `,` from `'` and `c` from `C`. A beam search combines groupings, characters and spaces into the 8 best readings, which then go through the same code-aware correction as the other engines.
+
+### Your samples
+
+Samples and the trained model are stored on your machine only, in VS Code's global storage for Scrawl (`personal/samples.json` and `personal/model.json`). Nothing is sent anywhere.
+
+- **Scrawl: Export Handwriting Samples** saves your samples and practice lines to a JSON file, as a backup or to move them to another machine.
+- **Scrawl: Import Handwriting Samples** reads such a file and merges it with your samples or replaces them.
+- **Scrawl: Reset Personal Handwriting** deletes all samples and the model, after asking.
+
 ## Settings
 
 | Setting | Default | Description |
 | --- | --- | --- |
-| `scrawl.engine` | `google` | `google`: accurate, needs internet, drawings are sent to Google. `windows`: offline, uses Windows handwriting recognition, Windows only. |
+| `scrawl.engine` | `google` | `google`: accurate, needs internet, drawings are sent to Google. `windows`: offline, uses Windows handwriting recognition, Windows only. `personal`: offline, trained on your handwriting (see [Personal engine](#personal-engine)). |
+| `scrawl.personal.samplesPerChar` | `10` | How many samples of each character the personal training asks for. |
 | `scrawl.language` | `en` | Recognition language as a BCP-47 tag. |
 | `scrawl.recognizeDelay` | `800` | Pause in milliseconds after the last stroke before recognizing. |
 | `scrawl.autoInsert` | `false` | Insert the top candidate without asking. |
@@ -57,6 +89,8 @@ Handwriting engines are tuned for prose, so Scrawl adjusts what they return for 
 The `google` engine posts your strokes to `inputtools.google.com`, an undocumented Google endpoint that may change or stop working at any time. Only stroke coordinates, timing, the drawing area size, the language and the last 20 characters of text before the insertion point are sent, and only after you stop drawing. The first time it is used, Scrawl shows a notice with a button to switch to the offline engine.
 
 The `windows` engine runs locally through Windows handwriting recognition and sends nothing over the network.
+
+The `personal` engine runs inside the extension and sends nothing over the network. Your samples and model stay in VS Code's global storage on this machine.
 
 ## Building from source
 
