@@ -39,14 +39,14 @@ export function panelBody(stylesheet: string): string {
     <div id="snippet-line">Write: <span id="snippet" class="glyph-small"></span></div>
     <div id="snippet-source" class="hint"></div>
     <div id="pbox" class="writing"><canvas id="pguides" aria-hidden="true"></canvas><canvas id="pink"></canvas></div>
-    <div class="row">
-      <input id="ptext" type="text" spellcheck="false" autocomplete="off" aria-label="What the drawing says">
+    <div class="row practice-controls">
       <button id="psave" type="button" class="primary" title="Save the drawing with the text in the box (Enter)">Save</button>
       <button id="pclear" type="button">Clear</button>
       <button id="pnext" type="button">Next snippet</button>
+      <input id="ptext" type="text" spellcheck="false" autocomplete="off" aria-label="What the drawing says">
     </div>
     <div id="pcands" class="row" aria-label="Recognized"></div>
-    <p class="hint">Write the snippet in one go, as you would over the editor. The box shows what the engine read; if it is wrong, type the correct text and press Save. Saved lines teach the engine your letter and word spacing.</p>
+    <p class="hint">Write the snippet in one go, sitting on the solid baseline with small letters reaching the dashed line. The box shows what the engine read; if it is wrong, type the correct text and press Save. Saved lines teach the engine your letter and word spacing.</p>
   </section>
   <section id="view-accuracy" class="view" hidden>
     <div class="row">

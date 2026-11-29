@@ -79,7 +79,7 @@
     charTimer = setTimeout(submitSample, delay);
   });
 
-  const practice = createBox('pbox', 'pink', 'pguides', false, () => {
+  const practice = createBox('pbox', 'pink', 'pguides', true, () => {
     clearTimeout(practiceTimer);
     requestId++;
   }, () => {

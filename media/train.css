@@ -110,6 +110,14 @@ button.primary:hover,
   align-self: center;
 }
 
+.practice-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+
 #ptext {
   flex: 1 1 16em;
   min-width: 8em;
