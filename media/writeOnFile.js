@@ -461,7 +461,7 @@
     renderLines(message.lines, message.syntax);
     lineCount = message.lines.length;
     applyFontScale(hadFont && zoomChanged);
-    engineEl.textContent = 'Engine: ' + ({ windows: 'Windows (offline)', personal: 'Personal (offline)' }[message.engine] || 'Google (online)');
+    engineEl.textContent = 'Engine: ' + ({ windows: 'Windows (offline)', personal: 'Personal (offline)', auto: 'All (auto)' }[message.engine] || 'Google (online)');
     setTurbo(!!message.turbo);
     caret = message.caret;
     positionCaret();

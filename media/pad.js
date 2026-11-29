@@ -179,7 +179,7 @@
   function init(message) {
     delay = message.delay;
     setTurbo(!!message.turbo);
-    engineEl.textContent = 'Engine: ' + ({ windows: 'Windows (offline)', personal: 'Personal (offline)' }[message.engine] || 'Google (online)');
+    engineEl.textContent = 'Engine: ' + ({ windows: 'Windows (offline)', personal: 'Personal (offline)', auto: 'All (auto)' }[message.engine] || 'Google (online)');
     symbolsEl.textContent = '';
     for (const symbol of message.symbols) {
       symbolsEl.appendChild(makeButton(symbol, () => vscode.postMessage({ type: 'insert', text: symbol })));

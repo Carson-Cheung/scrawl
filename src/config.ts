@@ -4,7 +4,7 @@ import { clampZoom, IndentStyle, resolveLineHeight } from './placement';
 import { resolveTurbo } from './turbo';
 
 export interface ScrawlConfig {
-  engine: 'google' | 'windows' | 'personal';
+  engine: 'google' | 'windows' | 'personal' | 'auto';
   language: string;
   recognizeDelay: number;
   turbo: boolean;
@@ -15,7 +15,8 @@ export interface ScrawlConfig {
 export function getConfig(): ScrawlConfig {
   const c = vscode.workspace.getConfiguration('scrawl');
   const rawEngine = c.get<string>('engine');
-  const engine = rawEngine === 'windows' || rawEngine === 'personal' ? rawEngine : 'google';
+  const engine =
+    rawEngine === 'windows' || rawEngine === 'personal' || rawEngine === 'auto' ? rawEngine : 'google';
   const symbols = (c.get<unknown[]>('symbols') ?? []).filter((s): s is string => typeof s === 'string' && s.length > 0);
   return {
     engine,

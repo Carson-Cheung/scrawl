@@ -28,11 +28,13 @@ export interface RecognitionRequest {
 export interface ScoredCandidate {
   text: string;
   score: number;
+  /** Historical reliability of this engine on the candidate's characters, in 0..1. */
+  reliability?: number;
 }
 
 export interface Recognizer {
   /** Stable id used in the `scrawl.engine` setting. */
-  readonly id: 'google' | 'windows' | 'personal';
+  readonly id: 'google' | 'windows' | 'personal' | 'auto';
   /**
    * Returns candidate texts, best first. Empty array when nothing was recognized.
    * Throws a RecognitionError for anything the user should see.

@@ -2,11 +2,41 @@ import { promises as fs } from 'fs';
 import * as path from 'path';
 import { RecognitionError, RecognitionRequest, Recognizer, ScoredCandidate } from '../recognizers/types';
 import { recognizeInkScored } from './decode';
-import { PersonalModel } from './model';
+import { ModelJson, PersonalModel } from './model';
 import { MODEL_FILE, readModelFile } from './store';
 
 export const TRAIN_COMMAND = 'scrawl.trainPersonal';
 const MAX_CANDIDATES = 8;
+const MIN_HOLDOUT_CHAR_TOTAL = 3;
+const ENOUGH_SAMPLES_PER_CHAR = 5;
+
+/**
+ * Estimates 0..1 historical reliability of the personal model for `text` using
+ * its held-out per-character accuracy (or sample count when held-out is scarce).
+ */
+export function reliabilityForText(model: Pick<ModelJson, 'accuracy' | 'samplesPerChar'>, text: string): number {
+  const chars = [...text].filter((c) => !/\s/.test(c));
+  if (chars.length === 0) {
+    return 0.5;
+  }
+  const perChar = model.accuracy?.perChar;
+  let worst = 1;
+  for (const ch of chars) {
+    const stat = perChar?.[ch];
+    let r: number;
+    if (stat && stat.total >= MIN_HOLDOUT_CHAR_TOTAL) {
+      r = (stat.correct + 1) / (stat.total + 2);
+    } else if ((model.samplesPerChar[ch] ?? 0) >= ENOUGH_SAMPLES_PER_CHAR) {
+      r = 0.75;
+    } else {
+      r = 0.5;
+    }
+    if (r < worst) {
+      worst = r;
+    }
+  }
+  return worst;
+}
 
 /** A recognition error with a button that runs a command. */
 export class ActionableRecognitionError extends RecognitionError {
@@ -61,7 +91,7 @@ export function createPersonalRecognizer(storageDir: string): Recognizer {
       request.strokes.map((s) => ({ x: s.x, y: s.y })),
       MAX_CANDIDATES,
       request.xHeightHint,
-    );
+    ).map((c) => ({ ...c, reliability: reliabilityForText(model.json, c.text) }));
   }
 
   return {

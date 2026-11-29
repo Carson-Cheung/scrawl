@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { getConfig } from '../config';
 import { createPersonalRecognizer } from '../personal/recognizer';
+import { createEnsembleRecognizer } from './ensemble';
 import { createGoogleRecognizer } from './google';
 import { Recognition, RecognitionRequest, Recognizer, recognizeWithScores } from './types';
 import { createWindowsRecognizer } from './windows';
@@ -17,6 +18,13 @@ export interface RecognizerContext {
 }
 
 export function createRecognizer(id: EngineId, ctx: RecognizerContext): Recognizer {
+  if (id === 'auto') {
+    const engines: Recognizer[] = [createPersonalRecognizer(ctx.storagePath), createGoogleRecognizer()];
+    if (process.platform === 'win32') {
+      engines.push(createWindowsRecognizer(ctx));
+    }
+    return createEnsembleRecognizer(engines);
+  }
   if (id === 'personal') {
     return createPersonalRecognizer(ctx.storagePath);
   }
@@ -53,7 +61,7 @@ export class RecognizerService implements vscode.Disposable {
         storagePath: personalStoragePath(this.context),
       });
     }
-    if (config.engine === 'google') {
+    if (config.engine === 'google' || config.engine === 'auto') {
       this.showGoogleNotice();
     }
     return recognizeWithScores(
