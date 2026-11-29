@@ -426,3 +426,28 @@ test('NaN and non-finite max use sample limits fall back to the default', () => 
   assert.equal(clampMaxUseLines(50000), 20000);
   assert.equal(capUseLines([useLine('a', 1), useLine('b', 2)], Number.NaN).length, 2);
 });
+
+test('UseTracker.flush commits unsettled captures once and drops swaps in flight', () => {
+  const { clock, committed, t } = tracker();
+  const c = capture('foo');
+  t.begin('a', [{ offset: 0, length: 3 }], c);
+  t.begin('a', [{ offset: 10, length: 3 }], capture('bar'), true);
+  t.beginSwap('a', 'bar', 'baz');
+  assert.equal(t.size, 2);
+
+  t.flush();
+  assert.equal(t.size, 0);
+  assert.deepEqual(
+    committed.map((u) => u.text),
+    ['foo'],
+  );
+
+  // Advancing past SETTLE_MS must not double-commit or commit the dropped swap.
+  clock.advance(SETTLE_MS * 2);
+  assert.equal(committed.length, 1);
+
+  // Deduplication and rejection rules still apply during flush.
+  t.begin('a', [{ offset: 20, length: 3 }], c);
+  t.flush();
+  assert.equal(committed.length, 1);
+});

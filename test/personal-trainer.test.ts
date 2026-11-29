@@ -6,7 +6,7 @@ import * as path from 'node:path';
 import { test } from 'node:test';
 import type { Clock } from '../src/personal/learn';
 import { SETTLE_MS } from '../src/personal/learn';
-import { DEFAULT_MAX_USE_LINES, emptySampleFile, writeSampleFile } from '../src/personal/store';
+import { DEFAULT_MAX_USE_LINES, emptySampleFile, readSampleFile, writeSampleFile } from '../src/personal/store';
 import { SYNTH_CHARS, synthSamples } from './personal-synth';
 
 let configuredMaxUse: unknown = DEFAULT_MAX_USE_LINES;
@@ -194,6 +194,123 @@ test('concurrent PersonalTrainer.trainNow calls serialize without overlapping ru
     assert.equal(maxActive, 1, 'train runs must never overlap');
     assert.ok(trainer.model, 'final serialized train run should produce a model');
     trainer.dispose();
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('UseLearner.flush saves unsettled captures to disk immediately without triggering retrain', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'scrawl-learner-flush-'));
+  try {
+    configuredMaxUse = DEFAULT_MAX_USE_LINES;
+    configuredLearnFromUse = true;
+    await writeSampleFile(dir, {
+      ...emptySampleFile(),
+      samples: [
+        {
+          id: 'existing',
+          char: 'a',
+          strokes: [{ x: [0, 10], y: [0, 10] }],
+          guide: { baseline: 40, xHeight: 20 },
+          created: 1,
+        },
+      ],
+    });
+    const trainer = new PersonalTrainer(dir);
+    let trainedCount = 0;
+    const sub = trainer.onDidTrain(() => {
+      trainedCount++;
+    });
+    const clock = new FakeClock();
+    const state = {
+      get: () => undefined,
+      update: async () => undefined,
+      keys: () => [],
+    };
+    const learner = new UseLearner(trainer, state as never, clock);
+    const doc = { uri: { toString: () => 'file:///a.ts' }, eol: vscodeMock.EndOfLine.LF } as never;
+
+    // Flushing before any capture preserves existing samples without loading or overwriting them.
+    await learner.flush();
+    assert.equal((await readSampleFile(dir)).samples.length, 1);
+
+    learner.capture(
+      doc,
+      [{ offset: 0, length: 0, text: 'ab' }],
+      {
+        requestId: 1,
+        strokes: [
+          { x: [0, 10], y: [0, 10] },
+          { x: [20, 30], y: [0, 10] },
+        ],
+        width: 100,
+        height: 40,
+        engine: 'google',
+        candidates: ['ab'],
+      },
+      'ab',
+      false,
+    );
+
+    // Neither SETTLE_MS nor SAVE_DELAY_MS has elapsed yet.
+    await learner.flush();
+    await learner.flush();
+    clock.advance(SETTLE_MS * 2);
+
+    const saved = await readSampleFile(dir);
+    assert.equal(saved.samples.length, 1);
+    assert.equal(saved.useLines.length, 1);
+    assert.equal(saved.useLines[0].text, 'ab');
+    assert.equal(trainedCount, 0);
+
+    sub.dispose();
+    learner.dispose();
+    trainer.dispose();
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('UseLearner.dispose flushes unsettled captures when flush was not awaited first', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'scrawl-learner-dispose-'));
+  try {
+    configuredMaxUse = DEFAULT_MAX_USE_LINES;
+    configuredLearnFromUse = true;
+    const trainer = new PersonalTrainer(dir);
+    const clock = new FakeClock();
+    const state = {
+      get: () => undefined,
+      update: async () => undefined,
+      keys: () => [],
+    };
+    const learner = new UseLearner(trainer, state as never, clock);
+    const doc = { uri: { toString: () => 'file:///b.ts' }, eol: vscodeMock.EndOfLine.LF } as never;
+
+    learner.capture(
+      doc,
+      [{ offset: 0, length: 0, text: 'xy' }],
+      {
+        requestId: 2,
+        strokes: [
+          { x: [0, 10], y: [0, 10] },
+          { x: [20, 30], y: [0, 10] },
+        ],
+        width: 100,
+        height: 40,
+        engine: 'google',
+        candidates: ['xy'],
+      },
+      'xy',
+      false,
+    );
+
+    learner.dispose();
+    trainer.dispose();
+    await new Promise((r) => setTimeout(r, 40));
+
+    const saved = await readSampleFile(dir);
+    assert.equal(saved.useLines.length, 1);
+    assert.equal(saved.useLines[0].text, 'xy');
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }

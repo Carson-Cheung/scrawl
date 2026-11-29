@@ -4,9 +4,12 @@ import { ErrorReporter } from './errors';
 import { HistoryService } from './historyService';
 import { PadViewProvider } from './pad';
 import { registerPersonalEngine } from './personal/commands';
+import type { UseLearner } from './personal/learner';
 import { RecognizerService } from './recognizers';
 import { SyntaxHighlighter } from './syntax/highlighter';
 import { WriteOnFileManager } from './writeOnFile';
+
+let activeLearner: UseLearner | undefined;
 
 export function activate(context: vscode.ExtensionContext): void {
   const service = new RecognizerService(context);
@@ -14,6 +17,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const history = new HistoryService();
   const highlighter = new SyntaxHighlighter(context.extensionPath);
   const personal = registerPersonalEngine(context);
+  activeLearner = personal.learner;
   const files = new WriteOnFileManager(context, service, errors, history, highlighter, personal.learner);
   const pad = new PadViewProvider(context.extensionUri, service, errors, history, personal.learner);
 
@@ -47,4 +51,8 @@ export function activate(context: vscode.ExtensionContext): void {
   );
 }
 
-export function deactivate(): void {}
+export function deactivate(): Promise<void> | undefined {
+  const learner = activeLearner;
+  activeLearner = undefined;
+  return learner?.flush();
+}

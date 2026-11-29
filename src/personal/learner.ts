@@ -59,14 +59,17 @@ export class UseLearner implements vscode.Disposable {
   private readonly scheduler: RetrainScheduler;
   private readonly drawingSources = new Set<object>();
   private readonly disposables: vscode.Disposable[];
+  private readonly writes = new Set<Promise<void>>();
   private generation = 0;
+  private flushing = false;
+  private disposed = false;
 
   constructor(
     private readonly trainer: PersonalTrainer,
     private readonly globalState: vscode.Memento,
     clock: Clock = realClock,
   ) {
-    this.tracker = new UseTracker(clock, (use) => void this.store(use));
+    this.tracker = new UseTracker(clock, (use) => this.enqueue(use));
     this.scheduler = new RetrainScheduler(clock, (count) => void this.retrain(count));
     this.disposables = [
       vscode.workspace.onDidChangeTextDocument((e) =>
@@ -99,7 +102,7 @@ export class UseLearner implements vscode.Disposable {
    * `turbo` marks an automatic insertion, which a Turbo alternative may still replace.
    */
   capture(document: vscode.TextDocument, edits: readonly AppliedEdit[], drawing: Drawing, text: string, turbo: boolean): void {
-    if (!learnFromUseEnabled() || maxUseLines() === 0) {
+    if (this.disposed || !learnFromUseEnabled() || maxUseLines() === 0) {
       return;
     }
     // The editor stores line breaks the document's way, so measure them that way.
@@ -137,22 +140,48 @@ export class UseLearner implements vscode.Disposable {
     this.scheduler.reset();
   }
 
+  /** Commits pending captures that have not been cancelled and writes them to disk. */
+  async flush(): Promise<void> {
+    this.flushing = true;
+    try {
+      this.tracker.flush();
+      while (this.writes.size > 0) {
+        await Promise.all([...this.writes]);
+      }
+      await this.trainer.flushPending();
+    } catch {
+      // Errors reading or writing the samples file are reported by the trainer elsewhere.
+    } finally {
+      this.flushing = false;
+    }
+  }
+
   dispose(): void {
-    this.generation++;
+    this.disposed = true;
     this.drawingSources.clear();
-    this.tracker.dispose();
     this.scheduler.dispose();
     this.disposables.forEach((d) => d.dispose());
+    if (this.tracker.size > 0 || this.writes.size > 0) {
+      void this.flush();
+    } else {
+      this.tracker.dispose();
+    }
+  }
+
+  private enqueue(use: SettledUse): void {
+    const p = this.store(use).finally(() => this.writes.delete(p));
+    this.writes.add(p);
   }
 
   private async store(use: SettledUse): Promise<void> {
-    if (!learnFromUseEnabled()) {
+    if (!learnFromUseEnabled() || maxUseLines() === 0) {
       return;
     }
     const gen = this.generation;
     try {
       await this.trainer.ready();
-      if (gen !== this.generation) {
+      const limit = maxUseLines();
+      if (gen !== this.generation || !learnFromUseEnabled() || limit === 0) {
         return;
       }
       this.trainer.addUseLine(
@@ -167,9 +196,11 @@ export class UseLearner implements vscode.Disposable {
           source: 'use',
           created: use.created,
         },
-        maxUseLines(),
+        limit,
       );
-      this.scheduler.noteSample();
+      if (!this.flushing && !this.disposed) {
+        this.scheduler.noteSample();
+      }
     } catch {
       // The samples file could not be read, so nothing is written; the trainer reports that elsewhere.
     }

@@ -216,6 +216,21 @@ export class UseTracker {
     this.clear();
   }
 
+  /** Commits pending captures immediately (for shutdown), dropping swaps still in flight. */
+  flush(): void {
+    for (const id of [...this.pending.keys()]) {
+      const p = this.pending.get(id);
+      if (!p) {
+        continue;
+      }
+      if (p.swap !== undefined) {
+        this.drop(id);
+      } else {
+        this.settle(id);
+      }
+    }
+  }
+
   /** Shifts the entry's ranges; false when the change touched the inserted text in a way that voids it. */
   private apply(p: Pending, changes: readonly DocChange[]): boolean {
     const next: TextRange[] = [];
@@ -273,6 +288,9 @@ export class UseTracker {
     const p = this.pending.get(id);
     if (!p) {
       return;
+    }
+    if (p.timer !== undefined) {
+      this.clock.clearTimeout(p.timer);
     }
     this.pending.delete(id);
     const now = this.clock.now();

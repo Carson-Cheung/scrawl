@@ -50,6 +50,9 @@ export class PersonalTrainer implements vscode.Disposable {
   private hideTimer: NodeJS.Timeout | undefined;
   private abort: AbortController | undefined;
   private running: Promise<void> | undefined;
+  private dirty = false;
+  private disposed = false;
+  private saving: Promise<void> = Promise.resolve();
   private readonly status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 0);
   private readonly changed = new vscode.EventEmitter<void>();
   private readonly trained = new vscode.EventEmitter<PersonalModel | undefined>();
@@ -153,8 +156,16 @@ export class PersonalTrainer implements vscode.Disposable {
       clearTimeout(this.saveTimer);
       this.saveTimer = undefined;
     }
-    this.assertWritable();
-    await writeSampleFile(this.dir, this.file);
+    await this.persist();
+  }
+
+  /** Flushes unsaved changes or awaits an in-flight write without overwriting clean disk state. */
+  async flushPending(): Promise<void> {
+    if (this.dirty) {
+      await this.flush();
+      return;
+    }
+    await this.saving.catch(() => undefined);
   }
 
   scheduleTraining(delay = TRAIN_DELAY_MS): void {
@@ -190,11 +201,15 @@ export class PersonalTrainer implements vscode.Disposable {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.abort?.abort();
-    const unsaved = this.saveTimer !== undefined;
+    const unsaved = this.dirty;
     [this.saveTimer, this.trainTimer, this.hideTimer].forEach((t) => t && clearTimeout(t));
+    this.saveTimer = undefined;
+    this.trainTimer = undefined;
+    this.hideTimer = undefined;
     if (unsaved && !this.loadError) {
-      void writeSampleFile(this.dir, this.file).catch(() => undefined);
+      void this.flush().catch(() => undefined);
     }
     this.status.dispose();
     this.changed.dispose();
@@ -208,14 +223,27 @@ export class PersonalTrainer implements vscode.Disposable {
     }
   }
 
+  private persist(): Promise<void> {
+    this.assertWritable();
+    const snapshot = this.snapshot;
+    this.dirty = false;
+    const next = this.saving.catch(() => undefined).then(() => writeSampleFile(this.dir, snapshot));
+    this.saving = next;
+    return next;
+  }
+
   private onEdit(retrain = true): void {
     this.assertWritable();
+    this.dirty = true;
+    if (this.disposed) {
+      return;
+    }
     if (this.saveTimer) {
       clearTimeout(this.saveTimer);
     }
     this.saveTimer = setTimeout(() => {
       this.saveTimer = undefined;
-      writeSampleFile(this.dir, this.file).catch((err) => this.showError(err));
+      this.persist().catch((err) => this.showError(err));
     }, SAVE_DELAY_MS);
     this.changed.fire();
     if (retrain) {
