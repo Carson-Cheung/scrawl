@@ -1,11 +1,13 @@
 import * as vscode from 'vscode';
-import { getConfig } from './config';
+import { getConfig, toggleTurbo } from './config';
 import { CORRECTION_CONTEXT_LENGTH, correctCandidates, VocabularyCache } from './correct';
 import { ErrorReporter } from './errors';
 import { EditSpec, HistoryService } from './historyService';
 import { PAD_BODY, webviewHtml } from './html';
 import { finiteOr, PadHostMessage, PadKey, PadWebviewMessage, sanitizeStrokes } from './messages';
 import { RecognizerService, PRE_CONTEXT_LENGTH } from './recognizers';
+import { TURBO_ALTERNATIVES } from './turbo';
+import { setInputFocusContext } from './writeOnFile';
 
 const IGNORED_SCHEMES = new Set(['output', 'debug', 'vscode-scm', 'comment']);
 
@@ -74,7 +76,7 @@ export class PadViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
 
   private sendInit(): void {
     const config = getConfig();
-    this.post({ type: 'init', symbols: config.symbols, engine: config.engine, delay: config.recognizeDelay });
+    this.post({ type: 'init', symbols: config.symbols, engine: config.engine, delay: config.recognizeDelay, turbo: config.turbo });
   }
 
   private async onMessage(message: PadWebviewMessage): Promise<void> {
@@ -94,6 +96,20 @@ export class PadViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
       case 'undoInsert':
       case 'redoInsert':
         await this.stepHistory(message.type === 'undoInsert');
+        break;
+      case 'replaceInsert': {
+        const document = this.target()?.document;
+        if (document) {
+          const result = await this.history.replaceLast(document, String(message.from ?? ''), String(message.to ?? ''));
+          this.post({ type: 'status', ...result });
+        }
+        break;
+      }
+      case 'toggleTurbo':
+        await toggleTurbo();
+        break;
+      case 'inputFocus':
+        setInputFocusContext(message.focused === true);
         break;
     }
   }
@@ -135,9 +151,15 @@ export class PadViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
               ),
             )
           : recognized.slice(0, 8);
-      if (getConfig().autoInsert && candidates.length > 0) {
-        await this.replaceSelections(candidates[0]);
-        this.post({ type: 'cleared', requestId: message.requestId });
+      if (getConfig().turbo && candidates.length > 0) {
+        if (await this.replaceSelections(candidates[0])) {
+          this.post({
+            type: 'inserted',
+            requestId: message.requestId,
+            text: candidates[0],
+            alternatives: candidates.slice(1, 1 + TURBO_ALTERNATIVES),
+          });
+        }
         return;
       }
       this.post({ type: 'candidates', requestId: message.requestId, candidates });
@@ -156,24 +178,26 @@ export class PadViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
     return visible.find(isEditable);
   }
 
-  private async apply(plan: (editor: vscode.TextEditor) => EditSpec[]): Promise<void> {
+  private async apply(plan: (editor: vscode.TextEditor) => EditSpec[]): Promise<boolean> {
     const editor = this.target();
     if (!editor) {
       this.post({ type: 'error', message: this.errors.report(new Error('Open a text file to insert into.')) });
-      return;
+      return false;
     }
     try {
       const edits = plan(editor);
       const record = this.history.prepare(editor.document, edits);
       if (await editor.edit((builder) => edits.forEach((e) => builder.replace(e.range, e.text)))) {
         record();
+        return true;
       }
     } catch (err) {
       this.post({ type: 'error', message: this.errors.report(err) });
     }
+    return false;
   }
 
-  private replaceSelections(text: string): Promise<void> {
+  private replaceSelections(text: string): Promise<boolean> {
     return this.apply((editor) => editor.selections.map((range) => ({ range, text })));
   }
 

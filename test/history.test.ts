@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Change, InsertionHistory, labelFor, steps } from '../src/history';
+import { Change, InsertionHistory, labelFor, replaceTail, steps } from '../src/history';
 
 const ins = (offset: number, after: string): Change => ({ offset, before: '', after });
 const U = 'file:///a';
@@ -157,4 +157,53 @@ test('restore puts an entry back and no-op edits are not recorded', () => {
 test('labels show whitespace and are shortened', () => {
   assert.equal(labelFor([ins(0, '\n  ')]), '\\n  ');
   assert.equal(labelFor([ins(0, 'x'.repeat(40))]), 'x'.repeat(24) + '...');
+});
+
+test('labels skip surrounding whitespace added for placement', () => {
+  assert.equal(labelFor([ins(0, '\n\n    foo')]), 'foo');
+  assert.equal(labelFor([ins(0, ' ')]), ' ');
+});
+
+test('replaceTail swaps the end of an insertion and keeps one entry', () => {
+  const h = new InsertionHistory();
+  h.record(U, [ins(4, '\n  old')]);
+  const e = h.take(U, 'undo')!;
+  const plan = replaceTail(e, 'old', 'newer')!;
+  assert.deepEqual(plan.steps, [{ offset: 7, expected: 'old', text: 'newer' }]);
+  h.record(U, plan.changes);
+  const r = h.take(U, 'undo')!;
+  assert.deepEqual(steps(r, 'undo'), [{ offset: 4, expected: '\n  newer', text: '' }]);
+  assert.equal(h.take(U, 'undo'), undefined);
+});
+
+test('replaceTail handles several cursors and replaced selections', () => {
+  const h = new InsertionHistory();
+  h.record(U, [ins(2, 'ab'), { offset: 10, before: 'XY', after: 'ab' }]);
+  const e = h.take(U, 'undo')!;
+  const plan = replaceTail(e, 'ab', 'xyz')!;
+  assert.deepEqual(
+    plan.steps.map((s) => s.offset),
+    [2, 12],
+  );
+  assert.deepEqual(plan.changes, [
+    { offset: 2, before: '', after: 'xyz' },
+    { offset: 10, before: 'XY', after: 'xyz' },
+  ]);
+  h.record(U, plan.changes);
+  assert.deepEqual(
+    steps(h.take(U, 'undo')!, 'undo'),
+    [
+      { offset: 2, expected: 'xyz', text: '' },
+      { offset: 13, expected: 'xyz', text: 'XY' },
+    ],
+  );
+});
+
+test('replaceTail refuses entries that no longer end with the text', () => {
+  const h = new InsertionHistory();
+  h.record(U, [ins(0, 'abc')]);
+  assert.equal(replaceTail(h.take(U, 'undo')!, 'zz', 'q'), undefined);
+  h.record(U, [ins(0, 'abc')]);
+  h.onDocumentChange(U, [{ offset: 1, length: 0, text: 'x' }]);
+  assert.equal(replaceTail(h.take(U, 'undo')!, 'abc', 'q'), undefined);
 });

@@ -28,6 +28,16 @@ button:hover {
   background: var(--vscode-button-secondaryHoverBackground);
 }
 
+button[aria-pressed='true'] {
+  color: var(--vscode-button-foreground);
+  background: var(--vscode-button-background);
+  border-color: var(--vscode-focusBorder, var(--vscode-button-background));
+}
+
+button[aria-pressed='true']:hover {
+  background: var(--vscode-button-hoverBackground);
+}
+
 button:focus-visible {
   outline: 1px solid var(--vscode-focusBorder);
   outline-offset: 1px;
@@ -140,6 +150,15 @@ body.file {
   top: 0;
   visibility: hidden;
   white-space: pre;
+  pointer-events: none;
+}
+
+#caret {
+  position: absolute;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--vscode-editorCursor-foreground, var(--vscode-editor-foreground));
+  opacity: 0.45;
   pointer-events: none;
 }
 
@@ -268,4 +287,42 @@ body.file {
 
 #meta {
   color: var(--vscode-descriptionForeground);
+}
+
+/* Turbo */
+
+.toast {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border: 1px solid var(--vscode-editorWidget-border, var(--vscode-widget-border, transparent));
+  border-radius: 4px;
+  background: var(--vscode-editorWidget-background);
+  color: var(--vscode-editorWidget-foreground, var(--vscode-foreground));
+}
+
+#stage .toast {
+  position: absolute;
+  z-index: 2;
+  max-width: 60%;
+  box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.4));
+}
+
+.toast .label {
+  color: var(--vscode-descriptionForeground);
+}
+
+.toast code {
+  margin-right: 4px;
+  font-family: var(--vscode-editor-font-family, monospace);
+  white-space: pre;
+}
+
+.toast .chip {
+  padding: 1px 8px;
+  border-radius: 10px;
+  font-family: var(--vscode-editor-font-family, monospace);
+  white-space: pre;
 }

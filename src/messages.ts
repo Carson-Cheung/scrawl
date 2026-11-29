@@ -24,14 +24,35 @@ export type FileWebviewMessage =
   | { type: 'insert'; text: string; line: number; column: number }
   | { type: 'scroll'; line: number }
   | { type: 'undoInsert' }
-  | { type: 'redoInsert' };
+  | { type: 'redoInsert' }
+  | { type: 'newline' }
+  | { type: 'replaceInsert'; from: string; to: string }
+  | { type: 'toggleTurbo' }
+  | { type: 'inputFocus'; focused: boolean };
+
+/** Token colors for the rendered lines: per line, flat [length, color, fontStyle] triples. */
+export interface SyntaxColors {
+  colors: string[];
+  defaultColor: number;
+  tokens: number[][];
+}
 
 /** Messages sent to the Write on File webview. */
 export type FileHostMessage =
-  | { type: 'render'; lines: string[]; font: FontSettings; engine: string; delay: number }
+  | {
+      type: 'render';
+      lines: string[];
+      font: FontSettings;
+      engine: string;
+      delay: number;
+      turbo: boolean;
+      syntax: SyntaxColors | null;
+      /** Where Enter adds a line: the end of the last text Scrawl inserted, as a visual column. */
+      caret: { line: number; column: number } | null;
+    }
   | { type: 'scroll'; line: number }
   | { type: 'candidates'; requestId: number; candidates: string[]; line: number; column: number }
-  | { type: 'cleared'; requestId: number }
+  | { type: 'inserted'; requestId: number; text: string; alternatives: string[] }
   | { type: 'status'; message: string; error: boolean }
   | { type: 'error'; message: string };
 
@@ -44,13 +65,16 @@ export type PadWebviewMessage =
   | { type: 'insert'; text: string }
   | { type: 'key'; key: PadKey }
   | { type: 'undoInsert' }
-  | { type: 'redoInsert' };
+  | { type: 'redoInsert' }
+  | { type: 'replaceInsert'; from: string; to: string }
+  | { type: 'toggleTurbo' }
+  | { type: 'inputFocus'; focused: boolean };
 
 /** Messages sent to the Quick Pad webview. */
 export type PadHostMessage =
-  | { type: 'init'; symbols: string[]; engine: string; delay: number }
+  | { type: 'init'; symbols: string[]; engine: string; delay: number; turbo: boolean }
   | { type: 'candidates'; requestId: number; candidates: string[] }
-  | { type: 'cleared'; requestId: number }
+  | { type: 'inserted'; requestId: number; text: string; alternatives: string[] }
   | { type: 'status'; message: string; error: boolean }
   | { type: 'error'; message: string };
 

@@ -1,21 +1,25 @@
 import * as vscode from 'vscode';
+import { toggleTurbo } from './config';
 import { ErrorReporter } from './errors';
 import { HistoryService } from './historyService';
 import { PadViewProvider } from './pad';
 import { registerPersonalEngine } from './personal/commands';
 import { RecognizerService } from './recognizers';
+import { SyntaxHighlighter } from './syntax/highlighter';
 import { WriteOnFileManager } from './writeOnFile';
 
 export function activate(context: vscode.ExtensionContext): void {
   const service = new RecognizerService(context);
   const errors = new ErrorReporter();
   const history = new HistoryService();
-  const files = new WriteOnFileManager(context, service, errors, history);
+  const highlighter = new SyntaxHighlighter(context.extensionPath);
+  const files = new WriteOnFileManager(context, service, errors, history, highlighter);
   const pad = new PadViewProvider(context.extensionUri, service, errors, history);
 
   context.subscriptions.push(
     service,
     history,
+    highlighter,
     files,
     pad,
     registerPersonalEngine(context),
@@ -24,6 +28,10 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     vscode.commands.registerCommand('scrawl.writeOnFile', () => files.open(vscode.window.activeTextEditor)),
     vscode.commands.registerCommand('scrawl.openPad', () => vscode.commands.executeCommand('scrawl.pad.focus')),
+    vscode.commands.registerCommand('scrawl.toggleTurbo', async () => {
+      const on = await toggleTurbo();
+      void vscode.window.setStatusBarMessage(`Scrawl Turbo ${on ? 'on' : 'off'}`, 2000);
+    }),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('scrawl.engine')) {
         service.reset();
