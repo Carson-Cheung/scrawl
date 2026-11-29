@@ -40,7 +40,8 @@ ${scripts}
 
 export const WRITE_ON_FILE_BODY = `
 <div id="toolbar">
-  <button id="undo" type="button" title="Undo stroke (Ctrl+Z)">Undo stroke</button>
+  <button id="undo" type="button" title="Undo (Ctrl+Z)">Undo</button>
+  <button id="redo" type="button" title="Redo (Ctrl+Y)">Redo</button>
   <button id="clear" type="button">Clear</button>
   <span id="engine"></span>
   <span id="status" role="status"></span>
@@ -71,7 +72,8 @@ export const PAD_BODY = `
       <button id="space" type="button">Space</button>
       <button id="newline" type="button">Newline</button>
       <button id="backspace" type="button">Backspace</button>
-      <button id="undo" type="button" title="Undo stroke (Ctrl+Z)">Undo stroke</button>
+      <button id="undo" type="button" title="Undo (Ctrl+Z)">Undo</button>
+      <button id="redo" type="button" title="Redo (Ctrl+Y)">Redo</button>
       <button id="clear" type="button">Clear</button>
     </div>
     <div id="meta"><span id="engine"></span> <span id="status" role="status"></span></div>

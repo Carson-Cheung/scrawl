@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { getConfig } from './config';
 import { correctCandidates, VocabularyCache } from './correct';
 import { ErrorReporter } from './errors';
+import { EditSpec, HistoryService } from './historyService';
 import { PAD_BODY, webviewHtml } from './html';
 import { finiteOr, PadHostMessage, PadKey, PadWebviewMessage, sanitizeStrokes } from './messages';
 import { RecognizerService, PRE_CONTEXT_LENGTH } from './recognizers';
@@ -25,6 +26,7 @@ export class PadViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
     private readonly extensionUri: vscode.Uri,
     private readonly service: RecognizerService,
     private readonly errors: ErrorReporter,
+    private readonly history: HistoryService,
   ) {
     // Focusing the webview clears activeTextEditor, so remember the last real one.
     if (isEditable(vscode.window.activeTextEditor)) {
@@ -84,14 +86,14 @@ export class PadViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
         await this.recognize(message);
         break;
       case 'insert':
-        await this.apply((editor, builder) => {
-          for (const sel of editor.selections) {
-            builder.replace(sel, String(message.text ?? ''));
-          }
-        });
+        await this.replaceSelections(String(message.text ?? ''));
         break;
       case 'key':
         await this.pressKey(message.key);
+        break;
+      case 'undoInsert':
+      case 'redoInsert':
+        await this.stepHistory(message.type === 'undoInsert');
         break;
     }
   }
@@ -127,11 +129,7 @@ export class PadViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
           )
         : recognized.slice(0, 8);
       if (getConfig().autoInsert && candidates.length > 0) {
-        await this.apply((editor, builder) => {
-          for (const sel of editor.selections) {
-            builder.replace(sel, candidates[0]);
-          }
-        });
+        await this.replaceSelections(candidates[0]);
         this.post({ type: 'cleared', requestId: message.requestId });
         return;
       }
@@ -151,36 +149,60 @@ export class PadViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
     return visible.find(isEditable);
   }
 
-  private async apply(fn: (editor: vscode.TextEditor, builder: vscode.TextEditorEdit) => void): Promise<void> {
+  private async apply(plan: (editor: vscode.TextEditor) => EditSpec[]): Promise<void> {
     const editor = this.target();
     if (!editor) {
       this.post({ type: 'error', message: this.errors.report(new Error('Open a text file to insert into.')) });
       return;
     }
     try {
-      await editor.edit((builder) => fn(editor, builder));
+      const edits = plan(editor);
+      const record = this.history.prepare(editor.document, edits);
+      if (await editor.edit((builder) => edits.forEach((e) => builder.replace(e.range, e.text)))) {
+        record();
+      }
     } catch (err) {
       this.post({ type: 'error', message: this.errors.report(err) });
     }
   }
 
+  private replaceSelections(text: string): Promise<void> {
+    return this.apply((editor) => editor.selections.map((range) => ({ range, text })));
+  }
+
+  private async stepHistory(undo: boolean): Promise<void> {
+    const document = this.target()?.document;
+    if (!document) {
+      this.post({ type: 'status', message: 'Open a text file first', error: true });
+      return;
+    }
+    const result = await (undo ? this.history.undo(document) : this.history.redo(document));
+    this.post({ type: 'status', ...result });
+  }
+
   private async pressKey(key: PadKey): Promise<void> {
-    await this.apply((editor, builder) => {
+    await this.apply((editor) => {
       const doc = editor.document;
+      const edits: EditSpec[] = [];
       for (const sel of editor.selections) {
         if (key === 'space') {
-          builder.replace(sel, ' ');
+          edits.push({ range: sel, text: ' ' });
         } else if (key === 'newline') {
-          const indent = /^[ \t]*/.exec(doc.lineAt(sel.start.line).text)?.[0] ?? '';
-          builder.replace(sel, `\n${indent}`);
+          const indent = /^[ 	]*/.exec(doc.lineAt(sel.start.line).text)?.[0] ?? '';
+          edits.push({ range: sel, text: `
+${indent}` });
         } else if (!sel.isEmpty) {
-          builder.delete(sel);
+          edits.push({ range: sel, text: '' });
         } else if (sel.start.character > 0) {
-          builder.delete(new vscode.Range(sel.start.line, sel.start.character - 1, sel.start.line, sel.start.character));
+          edits.push({
+            range: new vscode.Range(sel.start.line, sel.start.character - 1, sel.start.line, sel.start.character),
+            text: '',
+          });
         } else if (sel.start.line > 0) {
-          builder.delete(new vscode.Range(doc.lineAt(sel.start.line - 1).range.end, sel.start));
+          edits.push({ range: new vscode.Range(doc.lineAt(sel.start.line - 1).range.end, sel.start), text: '' });
         }
       }
+      return edits;
     });
   }
 }

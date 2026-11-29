@@ -22,7 +22,9 @@ export type FileWebviewMessage =
       metrics: PlacementMetrics;
     }
   | { type: 'insert'; text: string; line: number; column: number }
-  | { type: 'scroll'; line: number };
+  | { type: 'scroll'; line: number }
+  | { type: 'undoInsert' }
+  | { type: 'redoInsert' };
 
 /** Messages sent to the Write on File webview. */
 export type FileHostMessage =
@@ -30,6 +32,7 @@ export type FileHostMessage =
   | { type: 'scroll'; line: number }
   | { type: 'candidates'; requestId: number; candidates: string[]; line: number; column: number }
   | { type: 'cleared'; requestId: number }
+  | { type: 'status'; message: string; error: boolean }
   | { type: 'error'; message: string };
 
 export type PadKey = 'space' | 'newline' | 'backspace';
@@ -39,13 +42,16 @@ export type PadWebviewMessage =
   | { type: 'ready' }
   | { type: 'recognize'; requestId: number; strokes: Stroke[]; width: number; height: number }
   | { type: 'insert'; text: string }
-  | { type: 'key'; key: PadKey };
+  | { type: 'key'; key: PadKey }
+  | { type: 'undoInsert' }
+  | { type: 'redoInsert' };
 
 /** Messages sent to the Quick Pad webview. */
 export type PadHostMessage =
   | { type: 'init'; symbols: string[]; engine: string; delay: number }
   | { type: 'candidates'; requestId: number; candidates: string[] }
   | { type: 'cleared'; requestId: number }
+  | { type: 'status'; message: string; error: boolean }
   | { type: 'error'; message: string };
 
 const MAX_STROKES = 500;

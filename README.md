@@ -13,13 +13,26 @@ Draw on the copy with a mouse, pen or finger. After a short pause (`scrawl.recog
 - The text box at the top of the chooser holds the best candidate. Edit it if needed and press `Enter` to insert it.
 - Click a candidate to copy it into the text box, or press `1` to `5` (when the text box is not focused) to insert that candidate directly.
 - Click **Discard** or press `Esc` to throw the drawing away.
-- `Ctrl+Z` removes the last stroke. The toolbar also has **Undo stroke** and **Clear**.
+- The toolbar has **Undo**, **Redo** and **Clear**. See [Undo and redo](#undo-and-redo).
 
 Write large; the text goes on the line where you start writing. The text is inserted on the line under the starting point of your first stroke, at the column of the left edge of the drawing, so you can write big and let the ink cover the lines below. Writing past the end of a line appends to it. The candidate is inserted exactly as recognized, with no spaces added. Scrolling is synced between the editor and the panel, and the panel follows edits to the file.
 
 ### Quick Pad
 
-Run **Scrawl: Open Quick Pad** (`Ctrl+Alt+J`) to focus the Scrawl view in the bottom panel. It has a drawing area, an editable text box with the best candidate (`Enter` inserts it, `Esc` discards), candidate buttons that fill the text box (`1` to `5` insert directly when the box is not focused), buttons for the symbols in `scrawl.symbols`, and Space, Newline, Backspace, Undo stroke and Clear. Everything is inserted at the cursors of the text editor you used last.
+Run **Scrawl: Open Quick Pad** (`Ctrl+Alt+J`) to focus the Scrawl view in the bottom panel. It has a drawing area, an editable text box with the best candidate (`Enter` inserts it, `Esc` discards), candidate buttons that fill the text box (`1` to `5` insert directly when the box is not focused), buttons for the symbols in `scrawl.symbols`, and Space, Newline, Backspace, Undo, Redo and Clear. Everything is inserted at the cursors of the text editor you used last.
+
+### Undo and redo
+
+The panel and the Quick Pad keep keyboard focus while you write, so the editor's own undo never sees what Scrawl inserted. They handle these keys themselves (`Cmd` instead of `Ctrl` on macOS), and the **Undo** and **Redo** buttons do the same:
+
+| Key | Action |
+| --- | --- |
+| `Ctrl+Z` | If a candidate chooser is open, discard it and keep the ink. Otherwise, if there is ink, remove the last stroke. If the canvas is empty, undo the last text Scrawl inserted into the document. |
+| `Ctrl+Y`, `Ctrl+Shift+Z` | Redo the last undone stroke, or, when no stroke was undone, redo the last undone insertion. |
+
+Quick Pad symbols, Space, Newline and Backspace count as insertions. Undoing a Backspace restores the deleted text. Scrawl remembers the last 100 insertions per file. The keys are left alone while the text box in the chooser has focus, so its own undo works there.
+
+An insertion is only undone or redone when the text at that spot is still exactly what Scrawl put there. Edits made elsewhere in the file are accounted for; if you changed the inserted text itself, the toolbar shows "Can't undo: the text was changed since" and the file is left as it is.
 
 ## Settings
 
@@ -53,7 +66,7 @@ npm test
 npm run package
 ```
 
-`npm run package` writes `scrawl-0.2.0.vsix`. To debug, open the folder in VS Code and press F5 to start an Extension Development Host.
+`npm run package` writes `scrawl-0.3.0.vsix`. To debug, open the folder in VS Code and press F5 to start an Extension Development Host.
 
 ## License
 

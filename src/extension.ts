@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { ErrorReporter } from './errors';
+import { HistoryService } from './historyService';
 import { PadViewProvider } from './pad';
 import { RecognizerService } from './recognizers';
 import { WriteOnFileManager } from './writeOnFile';
@@ -7,11 +8,13 @@ import { WriteOnFileManager } from './writeOnFile';
 export function activate(context: vscode.ExtensionContext): void {
   const service = new RecognizerService(context);
   const errors = new ErrorReporter();
-  const files = new WriteOnFileManager(context, service, errors);
-  const pad = new PadViewProvider(context.extensionUri, service, errors);
+  const history = new HistoryService();
+  const files = new WriteOnFileManager(context, service, errors, history);
+  const pad = new PadViewProvider(context.extensionUri, service, errors, history);
 
   context.subscriptions.push(
     service,
+    history,
     files,
     pad,
     vscode.window.registerWebviewViewProvider(PadViewProvider.viewType, pad, {

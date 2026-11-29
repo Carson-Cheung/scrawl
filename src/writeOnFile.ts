@@ -3,6 +3,7 @@ import * as vscode from 'vscode';
 import { getConfig, getEditorFont } from './config';
 import { correctCandidates, VocabularyCache } from './correct';
 import { ErrorReporter } from './errors';
+import { HistoryService } from './historyService';
 import { WRITE_ON_FILE_BODY, webviewHtml } from './html';
 import { FileHostMessage, FileWebviewMessage, finiteOr, sanitizeStrokes } from './messages';
 import { placeInk } from './placement';
@@ -25,6 +26,7 @@ class WriteOnFilePanel implements vscode.Disposable {
     extensionUri: vscode.Uri,
     private readonly service: RecognizerService,
     private readonly errors: ErrorReporter,
+    private readonly history: HistoryService,
     onDispose: () => void,
   ) {
     this.panel = vscode.window.createWebviewPanel(
@@ -135,6 +137,12 @@ class WriteOnFilePanel implements vscode.Disposable {
       case 'recognize':
         await this.recognize(message);
         break;
+      case 'undoInsert':
+      case 'redoInsert': {
+        const result = await (message.type === 'undoInsert' ? this.history.undo(this.document) : this.history.redo(this.document));
+        this.post({ type: 'status', ...result });
+        break;
+      }
       case 'insert':
         await this.insert(String(message.text ?? ''), finiteOr(message.line, 0), finiteOr(message.column, 0));
         break;
@@ -209,7 +217,10 @@ class WriteOnFilePanel implements vscode.Disposable {
     const position = this.document.validatePosition(new vscode.Position(Math.max(0, Math.round(line)), Math.max(0, Math.round(column))));
     const edit = new vscode.WorkspaceEdit();
     edit.insert(this.document.uri, position, text);
-    if (!(await vscode.workspace.applyEdit(edit))) {
+    const record = this.history.prepare(this.document, [{ range: new vscode.Range(position, position), text }]);
+    if (await vscode.workspace.applyEdit(edit)) {
+      record();
+    } else {
       this.post({ type: 'error', message: this.errors.report(new Error('Could not edit the document.')) });
     }
   }
@@ -223,6 +234,7 @@ export class WriteOnFileManager implements vscode.Disposable {
     private readonly context: vscode.ExtensionContext,
     private readonly service: RecognizerService,
     private readonly errors: ErrorReporter,
+    private readonly history: HistoryService,
   ) {
     this.closeListener = vscode.workspace.onDidCloseTextDocument((doc) => {
       this.panels.get(doc.uri.toString())?.dispose();
@@ -240,7 +252,7 @@ export class WriteOnFileManager implements vscode.Disposable {
       existing.reveal();
       return;
     }
-    const panel = new WriteOnFilePanel(editor.document, this.context.extensionUri, this.service, this.errors, () =>
+    const panel = new WriteOnFilePanel(editor.document, this.context.extensionUri, this.service, this.errors, this.history, () =>
       this.panels.delete(key),
     );
     this.panels.set(key, panel);

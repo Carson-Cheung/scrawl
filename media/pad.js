@@ -81,14 +81,41 @@
     resetInk();
   }
 
-  function undoStroke() {
+  function undo() {
+    if (ink.isDrawing()) {
+      return;
+    }
     clearTimeout(timer);
     requestId++;
-    hideCandidates();
     setStatus('');
-    ink.undo();
-    if (!ink.isEmpty()) {
+    if (current.length) {
+      // Drop only the candidates; the next stroke recognizes all the ink again.
+      hideCandidates();
+    } else if (!ink.isEmpty()) {
+      ink.undo();
+      if (!ink.isEmpty()) {
+        schedule();
+      }
+    } else {
+      // A stroke redo would otherwise win over the insertion redo that follows.
+      ink.clearRedo();
+      vscode.postMessage({ type: 'undoInsert' });
+    }
+  }
+
+  function redo() {
+    if (ink.isDrawing()) {
+      return;
+    }
+    setStatus('');
+    if (ink.canRedo()) {
+      clearTimeout(timer);
+      requestId++;
+      hideCandidates();
+      ink.redo();
       schedule();
+    } else {
+      vscode.postMessage({ type: 'redoInsert' });
     }
   }
 
@@ -134,15 +161,18 @@
   document.getElementById('newline').addEventListener('click', () => vscode.postMessage({ type: 'key', key: 'newline' }));
   document.getElementById('backspace').addEventListener('click', () => vscode.postMessage({ type: 'key', key: 'backspace' }));
   document.getElementById('insert').addEventListener('click', () => insert(resultEl.value));
-  document.getElementById('undo').addEventListener('click', undoStroke);
+  ScrawlInk.labelHistoryButtons(document.getElementById('undo'), document.getElementById('redo'));
+  document.getElementById('undo').addEventListener('click', undo);
+  document.getElementById('redo').addEventListener('click', redo);
   document.getElementById('clear').addEventListener('click', resetInk);
 
   window.addEventListener('keydown', (e) => {
     const inInput = e.target === resultEl;
-    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
+    const action = ScrawlInk.historyKey(e);
+    if (action) {
       if (!inInput) {
         e.preventDefault();
-        undoStroke();
+        (action === 'undo' ? undo : redo)();
       }
     } else if (current.length && !e.ctrlKey && !e.metaKey && !e.altKey) {
       if (e.key === 'Escape') {
@@ -174,6 +204,9 @@
         if (message.requestId === requestId) {
           resetInk();
         }
+        break;
+      case 'status':
+        setStatus(message.message, message.error);
         break;
       case 'error':
         setStatus(message.message, true);

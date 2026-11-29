@@ -9,6 +9,8 @@
   function createInk(canvas, options) {
     const ctx = canvas.getContext('2d');
     const strokes = [];
+    // Strokes removed by undo, cleared as soon as a new stroke starts.
+    const undone = [];
     const getScroll = options.getScroll || (() => ({ x: 0, y: 0 }));
     let current = null;
     let activePointer = null;
@@ -96,6 +98,7 @@
         origin = e.timeStamp;
       }
       current = { x: [], y: [], t: [] };
+      undone.length = 0;
       strokes.push(current);
       addPoint(e);
       schedule();
@@ -149,14 +152,31 @@
       },
       redraw: schedule,
       undo() {
-        strokes.pop();
+        const stroke = strokes.pop();
+        if (stroke) {
+          undone.push(stroke);
+        }
         if (!strokes.length) {
           origin = null;
         }
         schedule();
       },
+      redo() {
+        const stroke = undone.pop();
+        if (stroke) {
+          strokes.push(stroke);
+          schedule();
+        }
+      },
+      canRedo() {
+        return undone.length > 0;
+      },
+      clearRedo() {
+        undone.length = 0;
+      },
       clear() {
         strokes.length = 0;
+        undone.length = 0;
         origin = null;
         schedule();
       },
@@ -191,5 +211,24 @@
     };
   }
 
-  window.ScrawlInk = { createInk };
+  /** Maps a keydown to 'undo', 'redo' or null. Ctrl or Cmd, never Alt. */
+  function historyKey(e) {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) {
+      return null;
+    }
+    const key = e.key.toLowerCase();
+    if (key === 'z') {
+      return e.shiftKey ? 'redo' : 'undo';
+    }
+    return key === 'y' && !e.shiftKey ? 'redo' : null;
+  }
+
+  /** Puts the shortcut for this platform into the toolbar button titles. */
+  function labelHistoryButtons(undoButton, redoButton) {
+    const mac = /Mac|iPhone|iPad/.test(navigator.platform || '');
+    undoButton.title = 'Undo (' + (mac ? 'Cmd+Z' : 'Ctrl+Z') + ')';
+    redoButton.title = 'Redo (' + (mac ? 'Cmd+Shift+Z' : 'Ctrl+Y or Ctrl+Shift+Z') + ')';
+  }
+
+  window.ScrawlInk = { createInk, historyKey, labelHistoryButtons };
 })();
