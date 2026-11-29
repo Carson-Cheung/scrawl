@@ -76,6 +76,7 @@
       width: size.width,
       height: size.height,
       bounds: ink.bounds(),
+      start: ink.start(),
       metrics: metrics(),
     });
   }
@@ -118,9 +119,23 @@
     resetInk();
   }
 
+  function insertResult() {
+    if (pending && pending.input.value) {
+      choose(pending.input.value);
+    }
+  }
+
   function showChooser(candidates, line, column) {
-    pending = { candidates, line, column, bounds: ink.bounds() };
     chooser.textContent = '';
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'result';
+    input.spellcheck = false;
+    input.autocomplete = 'off';
+    input.setAttribute('aria-label', 'Text to insert');
+    input.value = candidates.length ? candidates[0] : '';
+    chooser.appendChild(input);
+    pending = { candidates, line, column, bounds: ink.bounds(), input };
     if (candidates.length === 0) {
       const note = document.createElement('div');
       note.className = 'note';
@@ -136,7 +151,10 @@
       const label = document.createElement('span');
       label.textContent = candidate;
       button.append(index, label);
-      button.addEventListener('click', () => choose(candidate));
+      button.addEventListener('click', () => {
+        input.value = candidate;
+        input.focus();
+      });
       chooser.appendChild(button);
     });
     const discard = document.createElement('button');
@@ -220,17 +238,20 @@
   document.getElementById('clear').addEventListener('click', resetInk);
 
   window.addEventListener('keydown', (e) => {
+    const inInput = !!pending && e.target === pending.input;
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
-      e.preventDefault();
-      undoStroke();
+      if (!inInput) {
+        e.preventDefault();
+        undoStroke();
+      }
     } else if (pending && !e.ctrlKey && !e.metaKey && !e.altKey) {
       if (e.key === 'Escape') {
         e.preventDefault();
         resetInk();
-      } else if (e.key === 'Enter' && pending.candidates.length) {
+      } else if (e.key === 'Enter') {
         e.preventDefault();
-        choose(pending.candidates[0]);
-      } else if (/^[1-5]$/.test(e.key) && pending.candidates[Number(e.key) - 1] !== undefined) {
+        insertResult();
+      } else if (!inInput && /^[1-5]$/.test(e.key) && pending.candidates[Number(e.key) - 1] !== undefined) {
         e.preventDefault();
         choose(pending.candidates[Number(e.key) - 1]);
       }

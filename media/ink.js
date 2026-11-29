@@ -169,6 +169,10 @@
       strokes() {
         return strokes.map((s) => ({ x: s.x.slice(), y: s.y.slice(), t: s.t.slice() }));
       },
+      start() {
+        const first = strokes[0];
+        return first ? { x: first.x[0], y: first.y[0] } : { x: 0, y: 0 };
+      },
       bounds() {
         let minX = Infinity;
         let minY = Infinity;

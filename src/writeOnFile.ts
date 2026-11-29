@@ -1,11 +1,12 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { getConfig, getEditorFont } from './config';
+import { correctCandidates, VocabularyCache } from './correct';
 import { ErrorReporter } from './errors';
 import { WRITE_ON_FILE_BODY, webviewHtml } from './html';
 import { FileHostMessage, FileWebviewMessage, finiteOr, sanitizeStrokes } from './messages';
 import { placeInk } from './placement';
-import { RecognizerService } from './recognizers';
+import { RecognizerService, PRE_CONTEXT_LENGTH } from './recognizers';
 
 /** Ignore editor scroll events this long after we moved the editor ourselves. */
 const SCROLL_GUARD_MS = 250;
@@ -17,6 +18,7 @@ class WriteOnFilePanel implements vscode.Disposable {
   private renderTimer: NodeJS.Timeout | undefined;
   private guardUntil = 0;
   private ready = false;
+  private readonly vocabulary = new VocabularyCache();
 
   constructor(
     private readonly document: vscode.TextDocument,
@@ -146,17 +148,12 @@ class WriteOnFilePanel implements vscode.Disposable {
     const requestId = message.requestId;
     try {
       const strokes = sanitizeStrokes(message.strokes);
-      const candidates = (
-        await this.service.recognize(strokes, finiteOr(message.width, 0), finiteOr(message.height, 0), controller.signal)
-      ).slice(0, 5);
-      if (controller.signal.aborted) {
-        return;
-      }
       const lengths: number[] = [];
       for (let i = 0; i < this.document.lineCount; i++) {
         lengths.push(this.document.lineAt(i).text.length);
       }
       const b = message.bounds;
+      const p = message.start;
       const m = message.metrics;
       const place = placeInk(
         {
@@ -165,6 +162,7 @@ class WriteOnFilePanel implements vscode.Disposable {
           maxX: finiteOr(b?.maxX, 0),
           maxY: finiteOr(b?.maxY, 0),
         },
+        { x: finiteOr(p?.x, 0), y: finiteOr(p?.y, 0) },
         {
           lineHeight: finiteOr(m?.lineHeight, 0),
           charWidth: finiteOr(m?.charWidth, 0),
@@ -173,6 +171,23 @@ class WriteOnFilePanel implements vscode.Disposable {
         },
         lengths,
       );
+      const position = this.document.validatePosition(new vscode.Position(place.line, place.column));
+      const before = this.document.offsetAt(position);
+      const preContext = this.document.getText(
+        new vscode.Range(this.document.positionAt(Math.max(0, before - PRE_CONTEXT_LENGTH)), position),
+      );
+      const recognized = await this.service.recognize(
+        strokes,
+        finiteOr(message.width, 0),
+        finiteOr(message.height, 0),
+        preContext,
+        controller.signal,
+      );
+      if (controller.signal.aborted) {
+        return;
+      }
+      const vocab = this.vocabulary.get(this.document.uri.toString(), this.document.version, () => this.document.getText());
+      const candidates = correctCandidates(recognized, vocab).slice(0, 5);
       if (getConfig().autoInsert && candidates.length > 0) {
         await this.insert(candidates[0], place.line, place.column);
         this.post({ type: 'cleared', requestId });

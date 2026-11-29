@@ -18,6 +18,8 @@ export interface RecognitionRequest {
   height: number;
   /** BCP-47 language tag, e.g. "en" or "en-US". */
   language: string;
+  /** Text just before the insertion point. Engines that cannot use it ignore it. */
+  preContext?: string;
 }
 
 export interface Recognizer {

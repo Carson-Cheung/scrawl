@@ -5,6 +5,8 @@
 
   const canvas = document.getElementById('ink');
   const drawing = document.getElementById('drawing');
+  const resultRow = document.getElementById('result-row');
+  const resultEl = document.getElementById('result');
   const candidatesEl = document.getElementById('candidates');
   const symbolsEl = document.getElementById('symbols');
   const statusEl = document.getElementById('status');
@@ -13,6 +15,7 @@
   let delay = 800;
   let timer = 0;
   let requestId = 0;
+  let current = [];
 
   const ink = ScrawlInk.createInk(canvas, {
     toContent(e) {
@@ -22,7 +25,7 @@
     onStrokeStart() {
       clearTimeout(timer);
       requestId++;
-      candidatesEl.textContent = '';
+      hideCandidates();
       setStatus('');
     },
     onStrokeEnd() {
@@ -33,6 +36,13 @@
   function setStatus(message, isError) {
     statusEl.textContent = message;
     statusEl.classList.toggle('error', !!isError);
+  }
+
+  function hideCandidates() {
+    current = [];
+    candidatesEl.textContent = '';
+    resultEl.value = '';
+    resultRow.hidden = true;
   }
 
   function schedule() {
@@ -59,11 +69,14 @@
     clearTimeout(timer);
     requestId++;
     ink.clear();
-    candidatesEl.textContent = '';
+    hideCandidates();
     setStatus('');
   }
 
   function insert(value) {
+    if (!value) {
+      return;
+    }
     vscode.postMessage({ type: 'insert', text: value });
     resetInk();
   }
@@ -71,7 +84,7 @@
   function undoStroke() {
     clearTimeout(timer);
     requestId++;
-    candidatesEl.textContent = '';
+    hideCandidates();
     setStatus('');
     ink.undo();
     if (!ink.isEmpty()) {
@@ -88,13 +101,21 @@
   }
 
   function showCandidates(candidates) {
-    candidatesEl.textContent = '';
+    hideCandidates();
     if (!candidates.length) {
       setStatus('Nothing recognized');
       return;
     }
+    current = candidates;
+    resultEl.value = candidates[0];
+    resultRow.hidden = false;
     for (const candidate of candidates) {
-      candidatesEl.appendChild(makeButton(candidate, () => insert(candidate)));
+      candidatesEl.appendChild(
+        makeButton(candidate, () => {
+          resultEl.value = candidate;
+          resultEl.focus();
+        }),
+      );
     }
   }
 
@@ -112,13 +133,28 @@
   document.getElementById('space').addEventListener('click', () => vscode.postMessage({ type: 'key', key: 'space' }));
   document.getElementById('newline').addEventListener('click', () => vscode.postMessage({ type: 'key', key: 'newline' }));
   document.getElementById('backspace').addEventListener('click', () => vscode.postMessage({ type: 'key', key: 'backspace' }));
+  document.getElementById('insert').addEventListener('click', () => insert(resultEl.value));
   document.getElementById('undo').addEventListener('click', undoStroke);
   document.getElementById('clear').addEventListener('click', resetInk);
 
   window.addEventListener('keydown', (e) => {
+    const inInput = e.target === resultEl;
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
-      e.preventDefault();
-      undoStroke();
+      if (!inInput) {
+        e.preventDefault();
+        undoStroke();
+      }
+    } else if (current.length && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        resetInk();
+      } else if (e.key === 'Enter' && (inInput || e.target === document.body)) {
+        e.preventDefault();
+        insert(resultEl.value);
+      } else if (!inInput && /^[1-5]$/.test(e.key) && current[Number(e.key) - 1] !== undefined) {
+        e.preventDefault();
+        insert(current[Number(e.key) - 1]);
+      }
     }
   });
 

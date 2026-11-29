@@ -1,6 +1,7 @@
 import { RecognitionError, RecognitionRequest, Recognizer } from './types';
 
 const ENDPOINT = 'https://inputtools.google.com/request?ime=handwriting&app=mobilesearch&cs=1&oe=UTF-8';
+const MAX_RESULTS = 10;
 const TIMEOUT_MS = 10_000;
 
 export interface GoogleBody {
@@ -9,6 +10,8 @@ export interface GoogleBody {
     writing_guide: { writing_area_width: number; writing_area_height: number };
     ink: number[][][];
     language: string;
+    pre_context?: string;
+    max_num_results: number;
   }>;
 }
 
@@ -39,6 +42,8 @@ export function buildGoogleBody(req: RecognitionRequest): GoogleBody {
         },
         ink,
         language: req.language,
+        ...(req.preContext ? { pre_context: req.preContext } : {}),
+        max_num_results: MAX_RESULTS,
       },
     ],
   };

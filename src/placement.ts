@@ -5,6 +5,11 @@ export interface InkBounds {
   maxY: number;
 }
 
+export interface InkPoint {
+  x: number;
+  y: number;
+}
+
 export interface PlacementMetrics {
   lineHeight: number;
   charWidth: number;
@@ -24,18 +29,18 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 /**
- * Maps the bounding box of a drawing to a document position. The line is the
- * one whose vertical center is closest to the center of the box; the column
- * comes from its left edge.
+ * Maps a drawing to a document position. The line is the one under the point
+ * where the first stroke began, so large writing that spills over neighbouring
+ * lines still lands where it was started; the column comes from the left edge
+ * of the bounding box.
  */
-export function placeInk(bounds: InkBounds, metrics: PlacementMetrics, lines: number[]): Placement {
+export function placeInk(bounds: InkBounds, start: InkPoint, metrics: PlacementMetrics, lines: number[]): Placement {
   const lastLine = Math.max(lines.length - 1, 0);
   const { lineHeight, charWidth, paddingTop, textLeft } = metrics;
 
   let line = 0;
   if (lineHeight > 0) {
-    const centerY = (bounds.minY + bounds.maxY) / 2;
-    const raw = Math.round((centerY - paddingTop) / lineHeight - 0.5);
+    const raw = Math.floor((start.y - paddingTop) / lineHeight);
     line = clamp(Number.isFinite(raw) ? raw : 0, 0, lastLine);
   }
 

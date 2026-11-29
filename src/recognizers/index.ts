@@ -4,6 +4,9 @@ import { createGoogleRecognizer } from './google';
 import { RecognitionRequest, Recognizer } from './types';
 import { createWindowsRecognizer } from './windows';
 
+/** How much text before the insertion point is worth sending as context. */
+export const PRE_CONTEXT_LENGTH = 20;
+
 export type EngineId = Recognizer['id'];
 
 export interface RecognizerContext {
@@ -26,6 +29,7 @@ export class RecognizerService implements vscode.Disposable {
     strokes: RecognitionRequest['strokes'],
     width: number,
     height: number,
+    preContext: string,
     signal?: AbortSignal,
   ): Promise<string[]> {
     const config = getConfig();
@@ -38,7 +42,7 @@ export class RecognizerService implements vscode.Disposable {
     if (config.engine === 'google') {
       this.showGoogleNotice();
     }
-    return this.current.recognize({ strokes, width, height, language: config.language }, signal);
+    return this.current.recognize({ strokes, width, height, language: config.language, preContext }, signal);
   }
 
   reset(): void {

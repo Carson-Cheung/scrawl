@@ -2,7 +2,7 @@
   "name": "scrawl",
   "displayName": "Scrawl",
   "publisher": "scrawl",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Handwriting input for VS Code: write code with your mouse or pen.",
   "license": "MIT",
   "categories": [
@@ -125,7 +125,7 @@
     "vscode:prepublish": "npm run build",
     "build": "tsc -p . --noEmit && esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/extension.js",
     "watch": "esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/extension.js --sourcemap --watch",
-    "test": "tsc -p . && node --test out/test/google.test.js out/test/placement.test.js",
+    "test": "tsc -p . && node --test out/test/google.test.js out/test/placement.test.js out/test/correct.test.js",
     "package": "vsce package --allow-missing-repository"
   },
   "devDependencies": {

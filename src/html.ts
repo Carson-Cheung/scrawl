@@ -61,6 +61,10 @@ export const PAD_BODY = `
 <div id="layout">
   <div id="drawing"><canvas id="ink"></canvas></div>
   <div id="side">
+    <div id="result-row" class="row" hidden>
+      <input id="result" type="text" spellcheck="false" autocomplete="off" aria-label="Text to insert">
+      <button id="insert" type="button" title="Insert (Enter)">Insert</button>
+    </div>
     <div id="candidates" class="row" aria-label="Candidates"></div>
     <div id="symbols" class="row" aria-label="Symbols"></div>
     <div id="actions" class="row">

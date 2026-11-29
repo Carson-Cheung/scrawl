@@ -47,6 +47,29 @@ canvas {
   color: var(--vscode-descriptionForeground);
 }
 
+input.result,
+#result {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 3px 6px;
+  border: 1px solid var(--vscode-input-border, transparent);
+  border-radius: 2px;
+  color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background);
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-size: inherit;
+}
+
+input.result:focus,
+#result:focus {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+
+[hidden] {
+  display: none !important;
+}
+
 /* Write on File */
 
 body.file {
@@ -167,6 +190,11 @@ body.file {
   color: var(--vscode-descriptionForeground);
 }
 
+#chooser input.result {
+  width: 100%;
+  margin-bottom: 2px;
+}
+
 #chooser .note {
   padding: 2px 6px;
   color: var(--vscode-descriptionForeground);
@@ -223,6 +251,14 @@ body.file {
 
 #candidates button:hover {
   background: var(--vscode-button-hoverBackground);
+}
+
+#result-row {
+  flex-wrap: nowrap;
+}
+
+#result {
+  flex: 1;
 }
 
 #symbols button {

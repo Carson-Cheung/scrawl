@@ -18,10 +18,28 @@ test('buildGoogleBody shapes the request', () => {
   const r = body.requests[0];
   assert.deepEqual(r.writing_guide, { writing_area_width: 400, writing_area_height: 200 });
   assert.equal(r.language, 'en');
+  assert.equal(r.max_num_results, 10);
+  assert.equal('pre_context' in r, false);
   assert.deepEqual(r.ink, [
     [[1, 2.46], [3, 4], [0, 15]],
     [[5], [6], [30]],
   ]);
+});
+
+test('buildGoogleBody sends the text before the insertion point', () => {
+  const body = buildGoogleBody({
+    strokes: [{ x: [1], y: [1], t: [0] }],
+    width: 10,
+    height: 10,
+    language: 'en',
+    preContext: 'cash(Cash,[sell(',
+  });
+  assert.equal(body.requests[0].pre_context, 'cash(Cash,[sell(');
+});
+
+test('buildGoogleBody omits an empty pre_context', () => {
+  const body = buildGoogleBody({ strokes: [{ x: [1], y: [1], t: [0] }], width: 10, height: 10, language: 'en', preContext: '' });
+  assert.equal('pre_context' in body.requests[0], false);
 });
 
 test('buildGoogleBody drops empty strokes and trims ragged arrays', () => {

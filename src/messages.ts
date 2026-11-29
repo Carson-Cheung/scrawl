@@ -1,4 +1,4 @@
-import type { InkBounds, PlacementMetrics } from './placement';
+import type { InkBounds, InkPoint, PlacementMetrics } from './placement';
 import type { Stroke } from './recognizers/types';
 
 export interface FontSettings {
@@ -18,6 +18,7 @@ export type FileWebviewMessage =
       width: number;
       height: number;
       bounds: InkBounds;
+      start: InkPoint;
       metrics: PlacementMetrics;
     }
   | { type: 'insert'; text: string; line: number; column: number }
