@@ -85,7 +85,6 @@
     },
     onStrokeEnd() {
       reportActivity(false, true);
-      followStrokeEdge();
       schedule();
     },
   });
@@ -119,6 +118,7 @@
     if (ink.isEmpty() || ink.isDrawing()) {
       return;
     }
+    followStrokeEdge();
     const size = ink.size();
     setStatus('Recognizing...');
     vscode.postMessage({
@@ -466,10 +466,12 @@
     caret = message.caret;
     positionCaret();
     const caretKey = caret ? caret.line + ':' + caret.column : '';
-    if (caret && caretKey !== lastCaretKey) {
+    if (!caret) {
+      lastCaretKey = '';
+    } else if (caretKey !== lastCaretKey && !ink.isDrawing() && ink.isEmpty()) {
       followCaret();
+      lastCaretKey = caretKey;
     }
-    lastCaretKey = caretKey;
     positionChooser();
     positionToast();
     ink.redraw();
