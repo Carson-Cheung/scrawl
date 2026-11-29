@@ -1,0 +1,138 @@
+{
+  "name": "scrawl",
+  "displayName": "Scrawl",
+  "publisher": "scrawl",
+  "version": "0.1.0",
+  "description": "Handwriting input for VS Code: write code with your mouse or pen.",
+  "license": "MIT",
+  "categories": [
+    "Other"
+  ],
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "main": "./dist/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "scrawl.writeOnFile",
+        "title": "Scrawl: Write on File",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "scrawl.openPad",
+        "title": "Scrawl: Open Quick Pad"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "scrawl.writeOnFile",
+        "key": "ctrl+alt+h",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "scrawl.openPad",
+        "key": "ctrl+alt+j"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "scrawl.writeOnFile",
+          "when": "resourceScheme == file || resourceScheme == untitled",
+          "group": "navigation"
+        }
+      ]
+    },
+    "viewsContainers": {
+      "panel": [
+        {
+          "id": "scrawl",
+          "title": "Scrawl",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "scrawl": [
+        {
+          "type": "webview",
+          "id": "scrawl.pad",
+          "name": "Quick Pad"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Scrawl",
+      "properties": {
+        "scrawl.engine": {
+          "type": "string",
+          "enum": [
+            "google",
+            "windows"
+          ],
+          "enumDescriptions": [
+            "Accurate, needs internet. Drawings are sent to Google.",
+            "Offline, uses Windows handwriting recognition. Windows only."
+          ],
+          "default": "google",
+          "description": "Handwriting recognition engine."
+        },
+        "scrawl.language": {
+          "type": "string",
+          "default": "en",
+          "description": "Recognition language as a BCP-47 tag, for example en or de."
+        },
+        "scrawl.recognizeDelay": {
+          "type": "number",
+          "default": 800,
+          "minimum": 100,
+          "description": "Pause in milliseconds after the last stroke before the drawing is recognized."
+        },
+        "scrawl.autoInsert": {
+          "type": "boolean",
+          "default": false,
+          "description": "Insert the top candidate without asking."
+        },
+        "scrawl.symbols": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "(",
+            ")",
+            "[",
+            "]",
+            "{",
+            "}",
+            ",",
+            ".",
+            ";",
+            ":",
+            ":-",
+            "=",
+            "_",
+            "\"",
+            "'"
+          ],
+          "description": "Symbol buttons shown in the Quick Pad."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run build",
+    "build": "tsc -p . --noEmit && esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/extension.js",
+    "watch": "esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/extension.js --sourcemap --watch",
+    "test": "tsc -p . && node --test out/test/google.test.js out/test/placement.test.js",
+    "package": "vsce package --allow-missing-repository"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "@types/vscode": "^1.90.0",
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2"
+  }
+}

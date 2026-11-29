@@ -1,0 +1,77 @@
+import type { InkBounds, PlacementMetrics } from './placement';
+import type { Stroke } from './recognizers/types';
+
+export interface FontSettings {
+  family: string;
+  size: number;
+  lineHeight: number;
+  tabSize: number;
+}
+
+/** Messages sent by the Write on File webview. */
+export type FileWebviewMessage =
+  | { type: 'ready' }
+  | {
+      type: 'recognize';
+      requestId: number;
+      strokes: Stroke[];
+      width: number;
+      height: number;
+      bounds: InkBounds;
+      metrics: PlacementMetrics;
+    }
+  | { type: 'insert'; text: string; line: number; column: number }
+  | { type: 'scroll'; line: number };
+
+/** Messages sent to the Write on File webview. */
+export type FileHostMessage =
+  | { type: 'render'; lines: string[]; font: FontSettings; engine: string; delay: number }
+  | { type: 'scroll'; line: number }
+  | { type: 'candidates'; requestId: number; candidates: string[]; line: number; column: number }
+  | { type: 'cleared'; requestId: number }
+  | { type: 'error'; message: string };
+
+export type PadKey = 'space' | 'newline' | 'backspace';
+
+/** Messages sent by the Quick Pad webview. */
+export type PadWebviewMessage =
+  | { type: 'ready' }
+  | { type: 'recognize'; requestId: number; strokes: Stroke[]; width: number; height: number }
+  | { type: 'insert'; text: string }
+  | { type: 'key'; key: PadKey };
+
+/** Messages sent to the Quick Pad webview. */
+export type PadHostMessage =
+  | { type: 'init'; symbols: string[]; engine: string; delay: number }
+  | { type: 'candidates'; requestId: number; candidates: string[] }
+  | { type: 'cleared'; requestId: number }
+  | { type: 'error'; message: string };
+
+const MAX_STROKES = 500;
+const MAX_POINTS = 5000;
+
+function isNumberArray(value: unknown): value is number[] {
+  return Array.isArray(value) && value.length <= MAX_POINTS && value.every((n) => typeof n === 'number' && Number.isFinite(n));
+}
+
+/** Webview messages are untrusted input; drop anything that is not a well-formed stroke. */
+export function sanitizeStrokes(value: unknown): Stroke[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const result: Stroke[] = [];
+  for (const item of value.slice(0, MAX_STROKES)) {
+    const s = item as Partial<Stroke> | null;
+    if (s && isNumberArray(s.x) && isNumberArray(s.y) && isNumberArray(s.t)) {
+      const n = Math.min(s.x.length, s.y.length, s.t.length);
+      if (n > 0) {
+        result.push({ x: s.x.slice(0, n), y: s.y.slice(0, n), t: s.t.slice(0, n) });
+      }
+    }
+  }
+  return result;
+}
+
+export function finiteOr(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}

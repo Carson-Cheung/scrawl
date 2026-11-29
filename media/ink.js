@@ -1,0 +1,191 @@
+(function () {
+  'use strict';
+
+  /**
+   * Pointer-driven ink canvas. Strokes are stored in content coordinates;
+   * `toContent` maps a pointer event to them and `getScroll` says how far the
+   * content is scrolled so the canvas can stay viewport sized.
+   */
+  function createInk(canvas, options) {
+    const ctx = canvas.getContext('2d');
+    const strokes = [];
+    const getScroll = options.getScroll || (() => ({ x: 0, y: 0 }));
+    let current = null;
+    let activePointer = null;
+    let origin = null;
+    let dpr = 1;
+    let cssWidth = 0;
+    let cssHeight = 0;
+    let frame = 0;
+
+    function schedule() {
+      if (!frame) {
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          draw();
+        });
+      }
+    }
+
+    function drawStroke(s) {
+      const n = s.x.length;
+      ctx.beginPath();
+      ctx.moveTo(s.x[0], s.y[0]);
+      for (let i = 1; i < n - 1; i++) {
+        const mx = (s.x[i] + s.x[i + 1]) / 2;
+        const my = (s.y[i] + s.y[i + 1]) / 2;
+        ctx.quadraticCurveTo(s.x[i], s.y[i], mx, my);
+      }
+      ctx.lineTo(s.x[n - 1], s.y[n - 1]);
+      ctx.stroke();
+    }
+
+    function draw() {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const scroll = getScroll();
+      ctx.setTransform(dpr, 0, 0, dpr, -scroll.x * dpr, -scroll.y * dpr);
+      ctx.strokeStyle =
+        getComputedStyle(document.body).getPropertyValue('--vscode-textLink-foreground').trim() || '#3794ff';
+      ctx.lineWidth = 2.5;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (const s of strokes) {
+        drawStroke(s);
+      }
+    }
+
+    function addPoint(e) {
+      const p = options.toContent(e);
+      const x = Math.round(p.x * 10) / 10;
+      const y = Math.round(p.y * 10) / 10;
+      const last = current.x.length - 1;
+      if (last >= 0 && current.x[last] === x && current.y[last] === y) {
+        return;
+      }
+      current.x.push(x);
+      current.y.push(y);
+      current.t.push(Math.max(0, Math.round(e.timeStamp - origin)));
+    }
+
+    function finish() {
+      if (!current) {
+        return;
+      }
+      if (current.x.length === 1) {
+        current.x.push(current.x[0]);
+        current.y.push(current.y[0]);
+        current.t.push(current.t[0] + 1);
+      }
+      current = null;
+      activePointer = null;
+      schedule();
+      if (options.onStrokeEnd) {
+        options.onStrokeEnd();
+      }
+    }
+
+    canvas.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || activePointer !== null) {
+        return;
+      }
+      e.preventDefault();
+      canvas.setPointerCapture(e.pointerId);
+      activePointer = e.pointerId;
+      if (origin === null) {
+        origin = e.timeStamp;
+      }
+      current = { x: [], y: [], t: [] };
+      strokes.push(current);
+      addPoint(e);
+      schedule();
+      if (options.onStrokeStart) {
+        options.onStrokeStart();
+      }
+    });
+
+    canvas.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== activePointer || !current) {
+        return;
+      }
+      e.preventDefault();
+      const events = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+      for (const ev of events.length ? events : [e]) {
+        addPoint(ev);
+      }
+      schedule();
+    });
+
+    canvas.addEventListener('pointerup', (e) => {
+      if (e.pointerId === activePointer && current) {
+        addPoint(e);
+        finish();
+      }
+    });
+    canvas.addEventListener('pointercancel', (e) => {
+      if (e.pointerId === activePointer) {
+        finish();
+      }
+    });
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    return {
+      resize(width, height) {
+        const ratio = window.devicePixelRatio || 1;
+        if (width === cssWidth && height === cssHeight && ratio === dpr) {
+          return;
+        }
+        cssWidth = width;
+        cssHeight = height;
+        dpr = ratio;
+        canvas.style.width = width + 'px';
+        canvas.style.height = height + 'px';
+        canvas.width = Math.max(1, Math.round(width * dpr));
+        canvas.height = Math.max(1, Math.round(height * dpr));
+        schedule();
+      },
+      size() {
+        return { width: cssWidth, height: cssHeight };
+      },
+      redraw: schedule,
+      undo() {
+        strokes.pop();
+        if (!strokes.length) {
+          origin = null;
+        }
+        schedule();
+      },
+      clear() {
+        strokes.length = 0;
+        origin = null;
+        schedule();
+      },
+      isEmpty() {
+        return strokes.length === 0;
+      },
+      isDrawing() {
+        return current !== null;
+      },
+      strokes() {
+        return strokes.map((s) => ({ x: s.x.slice(), y: s.y.slice(), t: s.t.slice() }));
+      },
+      bounds() {
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+        for (const s of strokes) {
+          for (let i = 0; i < s.x.length; i++) {
+            minX = Math.min(minX, s.x[i]);
+            maxX = Math.max(maxX, s.x[i]);
+            minY = Math.min(minY, s.y[i]);
+            maxY = Math.max(maxY, s.y[i]);
+          }
+        }
+        return { minX, minY, maxX, maxY };
+      },
+    };
+  }
+
+  window.ScrawlInk = { createInk };
+})();

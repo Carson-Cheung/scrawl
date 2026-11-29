@@ -1,0 +1,71 @@
+import * as vscode from 'vscode';
+import { getConfig } from '../config';
+import { createGoogleRecognizer } from './google';
+import { RecognitionRequest, Recognizer } from './types';
+import { createWindowsRecognizer } from './windows';
+
+export type EngineId = Recognizer['id'];
+
+export interface RecognizerContext {
+  extensionPath: string;
+}
+
+export function createRecognizer(id: EngineId, ctx: RecognizerContext): Recognizer {
+  return id === 'windows' ? createWindowsRecognizer(ctx) : createGoogleRecognizer();
+}
+
+const NOTICE_KEY = 'scrawl.googleNoticeShown';
+
+/** Owns the active recognizer and swaps it when `scrawl.engine` changes. */
+export class RecognizerService implements vscode.Disposable {
+  private current: Recognizer | undefined;
+
+  constructor(private readonly context: vscode.ExtensionContext) {}
+
+  async recognize(
+    strokes: RecognitionRequest['strokes'],
+    width: number,
+    height: number,
+    signal?: AbortSignal,
+  ): Promise<string[]> {
+    const config = getConfig();
+    if (this.current && this.current.id !== config.engine) {
+      this.reset();
+    }
+    if (!this.current) {
+      this.current = createRecognizer(config.engine, { extensionPath: this.context.extensionPath });
+    }
+    if (config.engine === 'google') {
+      this.showGoogleNotice();
+    }
+    return this.current.recognize({ strokes, width, height, language: config.language }, signal);
+  }
+
+  reset(): void {
+    this.current?.dispose();
+    this.current = undefined;
+  }
+
+  dispose(): void {
+    this.reset();
+  }
+
+  private showGoogleNotice(): void {
+    if (this.context.globalState.get<boolean>(NOTICE_KEY)) {
+      return;
+    }
+    void this.context.globalState.update(NOTICE_KEY, true);
+    const offline = 'Use Windows (offline)';
+    void vscode.window
+      .showInformationMessage(
+        'Scrawl sends your drawings to Google to recognize them. Switch to the offline Windows engine to keep them on this machine.',
+        offline,
+      )
+      .then((choice) => {
+        if (choice === offline) {
+          return vscode.workspace.getConfiguration('scrawl').update('engine', 'windows', vscode.ConfigurationTarget.Global);
+        }
+        return undefined;
+      });
+  }
+}

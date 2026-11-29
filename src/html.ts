@@ -1,0 +1,75 @@
+import { randomBytes } from 'crypto';
+import * as vscode from 'vscode';
+
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+export interface PageOptions {
+  title: string;
+  body: string;
+  scripts: string[];
+}
+
+export function webviewHtml(webview: vscode.Webview, extensionUri: vscode.Uri, page: PageOptions): string {
+  const nonce = randomBytes(16).toString('base64');
+  const media = (file: string) => webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, 'media', file));
+  const csp = [
+    "default-src 'none'",
+    `style-src ${webview.cspSource}`,
+    `script-src 'nonce-${nonce}'`,
+    `img-src ${webview.cspSource} data:`,
+  ].join('; ');
+  const scripts = page.scripts.map((s) => `<script nonce="${nonce}" src="${media(s)}"></script>`).join('\n');
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="${csp}">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="${media('shared.css')}">
+<title>${escapeHtml(page.title)}</title>
+</head>
+<body>
+${page.body}
+${scripts}
+</body>
+</html>`;
+}
+
+export const WRITE_ON_FILE_BODY = `
+<div id="toolbar">
+  <button id="undo" type="button" title="Undo stroke (Ctrl+Z)">Undo stroke</button>
+  <button id="clear" type="button">Clear</button>
+  <span id="engine"></span>
+  <span id="status" role="status"></span>
+</div>
+<div id="stage">
+  <div id="scroller">
+    <div id="content">
+      <pre id="gutter"></pre>
+      <pre id="text"></pre>
+      <span id="probe" aria-hidden="true"></span>
+    </div>
+  </div>
+  <canvas id="ink"></canvas>
+  <div id="chooser" hidden></div>
+</div>`;
+
+export const PAD_BODY = `
+<div id="layout">
+  <div id="drawing"><canvas id="ink"></canvas></div>
+  <div id="side">
+    <div id="candidates" class="row" aria-label="Candidates"></div>
+    <div id="symbols" class="row" aria-label="Symbols"></div>
+    <div id="actions" class="row">
+      <button id="space" type="button">Space</button>
+      <button id="newline" type="button">Newline</button>
+      <button id="backspace" type="button">Backspace</button>
+      <button id="undo" type="button" title="Undo stroke (Ctrl+Z)">Undo stroke</button>
+      <button id="clear" type="button">Clear</button>
+    </div>
+    <div id="meta"><span id="engine"></span> <span id="status" role="status"></span></div>
+  </div>
+</div>`;
