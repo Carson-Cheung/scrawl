@@ -344,7 +344,7 @@
     virtualCount = -1;
     updateVirtualLines();
     probe.textContent = 'M'.repeat(100);
-    engineEl.textContent = 'Engine: ' + (message.engine === 'windows' ? 'Windows (offline)' : 'Google (online)');
+    engineEl.textContent = 'Engine: ' + ({ windows: 'Windows (offline)', personal: 'Personal (offline)' }[message.engine] || 'Google (online)');
     setTurbo(!!message.turbo);
     caret = message.caret;
     positionCaret();
