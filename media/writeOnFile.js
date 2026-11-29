@@ -630,6 +630,12 @@
           showInserted(message);
         }
         break;
+      case 'deleted':
+        if (message.requestId === requestId) {
+          resetInk();
+          setStatus(message.text ? 'Deleted: ' + message.text : 'Deleted', false);
+        }
+        break;
       case 'status':
         setStatus(message.message, message.error);
         break;

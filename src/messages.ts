@@ -57,6 +57,7 @@ export type FileHostMessage =
   | { type: 'scroll'; line: number }
   | { type: 'candidates'; requestId: number; candidates: string[]; line: number; column: number }
   | { type: 'inserted'; requestId: number; text: string; alternatives: string[] }
+  | { type: 'deleted'; requestId: number; text: string }
   | { type: 'status'; message: string; error: boolean }
   | { type: 'error'; message: string };
 

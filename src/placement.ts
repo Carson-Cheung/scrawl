@@ -162,6 +162,15 @@ export function planInsertion(
   return { line, character: text.length, prefix: wantsSpace ? ' ' : '' };
 }
 
+/** True when editing `targetLine` should open one blank line underneath it so there is room to keep writing. */
+export function needsBlankLineBelow(targetLine: number, lines: readonly string[]): boolean {
+  const line = Math.floor(targetLine);
+  if (!Number.isFinite(line) || line < 0 || line >= lines.length) {
+    return false;
+  }
+  return line === lines.length - 1 || lines[line + 1].trim() !== '';
+}
+
 /** A content change reported by the editor, in pre-change coordinates. */
 export interface OffsetChange {
   offset: number;

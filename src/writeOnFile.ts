@@ -8,8 +8,9 @@ import { HistoryService } from './historyService';
 import type { AppliedEdit, Drawing, UseLearner } from './personal/learner';
 import { WRITE_ON_FILE_BODY, webviewHtml } from './html';
 import { FileHostMessage, FileWebviewMessage, finiteOr, sanitizeStrokes, SyntaxColors } from './messages';
-import { DEFAULT_ZOOM, InsertPlan, placeInk, planInsertion, shiftOffset, visualWidth } from './placement';
+import { DEFAULT_ZOOM, InsertPlan, needsBlankLineBelow, placeInk, planInsertion, shiftOffset, visualWidth } from './placement';
 import { RecognizerService, PRE_CONTEXT_LENGTH } from './recognizers';
+import { DeletePlan, planScribbleDelete } from './scribble';
 import { SyntaxHighlighter } from './syntax/highlighter';
 import { DEFAULT_COLOR, LineTokenizer } from './syntax/tokens';
 import { TURBO_ALTERNATIVES } from './turbo';
@@ -103,10 +104,7 @@ class WriteOnFilePanel implements vscode.Disposable {
     if (!this.ready) {
       return;
     }
-    const lines: string[] = [];
-    for (let i = 0; i < this.document.lineCount; i++) {
-      lines.push(this.document.lineAt(i).text);
-    }
+    const lines = this.documentLines();
     const config = getConfig();
     const font = getEditorFont(this.document);
     let caret: { line: number; column: number } | null = null;
@@ -252,12 +250,16 @@ class WriteOnFilePanel implements vscode.Disposable {
     return this.document.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n';
   }
 
-  private plan(line: number, column: number, inserted?: string): InsertPlan {
+  private documentLines(): string[] {
     const lines: string[] = [];
     for (let i = 0; i < this.document.lineCount; i++) {
       lines.push(this.document.lineAt(i).text);
     }
-    return planInsertion({ line, column }, lines, this.eol(), getIndentStyle(this.document), inserted);
+    return lines;
+  }
+
+  private plan(line: number, column: number, inserted?: string): InsertPlan {
+    return planInsertion({ line, column }, this.documentLines(), this.eol(), getIndentStyle(this.document), inserted);
   }
 
   private async recognize(message: Extract<FileWebviewMessage, { type: 'recognize' }>): Promise<void> {
@@ -269,25 +271,28 @@ class WriteOnFilePanel implements vscode.Disposable {
     this.learner?.noteActivity();
     try {
       const strokes = sanitizeStrokes(message.strokes);
-      const engine = getConfig().engine;
       const b = message.bounds;
       const p = message.start;
       const m = message.metrics;
-      const target = placeInk(
-        {
-          minX: finiteOr(b?.minX, 0),
-          minY: finiteOr(b?.minY, 0),
-          maxX: finiteOr(b?.maxX, 0),
-          maxY: finiteOr(b?.maxY, 0),
-        },
-        { x: finiteOr(p?.x, 0), y: finiteOr(p?.y, 0) },
-        {
-          lineHeight: finiteOr(m?.lineHeight, 0),
-          charWidth: finiteOr(m?.charWidth, 0),
-          paddingTop: finiteOr(m?.paddingTop, 0),
-          textLeft: finiteOr(m?.textLeft, 0),
-        },
-      );
+      const bounds = {
+        minX: finiteOr(b?.minX, 0),
+        minY: finiteOr(b?.minY, 0),
+        maxX: finiteOr(b?.maxX, 0),
+        maxY: finiteOr(b?.maxY, 0),
+      };
+      const metrics = {
+        lineHeight: finiteOr(m?.lineHeight, 0),
+        charWidth: finiteOr(m?.charWidth, 0),
+        paddingTop: finiteOr(m?.paddingTop, 0),
+        textLeft: finiteOr(m?.textLeft, 0),
+      };
+      const deletePlan = planScribbleDelete(strokes, bounds, metrics, this.documentLines(), getEditorFont(this.document).tabSize);
+      if (deletePlan) {
+        await this.deleteRange(deletePlan, requestId);
+        return;
+      }
+      const engine = getConfig().engine;
+      const target = placeInk(bounds, { x: finiteOr(p?.x, 0), y: finiteOr(p?.y, 0) }, metrics);
       const plan = this.plan(target.line, target.column);
       const position = new vscode.Position(plan.line, plan.character);
       const before = this.document.offsetAt(position);
@@ -363,8 +368,34 @@ class WriteOnFilePanel implements vscode.Disposable {
     if (!text) {
       return undefined;
     }
-    const plan = this.plan(Math.max(0, Math.round(line)), Math.max(0, Math.round(column)), text);
+    const targetLine = Math.max(0, Math.round(line));
+    const targetColumn = Math.max(0, Math.round(column));
+    if (needsBlankLineBelow(targetLine, this.documentLines())) {
+      const endOfLine = new vscode.Position(targetLine, this.document.lineAt(targetLine).text.length);
+      const room = new vscode.WorkspaceEdit();
+      room.insert(this.document.uri, endOfLine, this.eol());
+      await vscode.workspace.applyEdit(room);
+    }
+    const plan = this.plan(targetLine, targetColumn, text);
     return this.insertAt(new vscode.Position(plan.line, plan.character), plan.prefix + text);
+  }
+
+  private async deleteRange(plan: DeletePlan, requestId: number): Promise<void> {
+    const range = new vscode.Range(plan.startLine, plan.startCharacter, plan.endLine, plan.endCharacter);
+    const edit = new vscode.WorkspaceEdit();
+    edit.delete(this.document.uri, range);
+    const record = this.history.prepare(this.document, [{ range, text: '' }]);
+    const start = this.document.offsetAt(range.start);
+    if (await vscode.workspace.applyEdit(edit)) {
+      record();
+      this.caret = start;
+      this.scheduleRender();
+      const raw = plan.deletedText.replace(/\r?\n/g, ' ').trim();
+      const label = raw.length > 24 ? `${raw.slice(0, 24)}...` : raw;
+      this.post({ type: 'deleted', requestId, text: label });
+      return;
+    }
+    this.post({ type: 'error', message: this.errors.report(new Error('Could not edit the document.')) });
   }
 
   private async newline(): Promise<void> {

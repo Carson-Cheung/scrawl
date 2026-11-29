@@ -8,6 +8,7 @@ import {
   IndentStyle,
   MAX_ZOOM,
   MIN_ZOOM,
+  needsBlankLineBelow,
   placeInk,
   planInsertion,
   resolveLineHeight,
@@ -192,4 +193,13 @@ test('clampZoom defaults non-finite values, clamps bounds, and rounds', () => {
   assert.equal(clampZoom(10), MAX_ZOOM);
   assert.equal(clampZoom(1.756), 1.76);
   assert.equal(clampZoom(2), 2);
+});
+
+test('needsBlankLineBelow opens space only when editing an existing line whose next line is occupied or EOF', () => {
+  assert.equal(needsBlankLineBelow(0, ['int a = 1;', 'int b = 2;']), true);
+  assert.equal(needsBlankLineBelow(0, ['int a = 1;', '']), false);
+  assert.equal(needsBlankLineBelow(0, ['int a = 1;', '   ']), false);
+  assert.equal(needsBlankLineBelow(1, ['int a = 1;', 'int b = 2;']), true);
+  assert.equal(needsBlankLineBelow(2, ['int a = 1;', 'int b = 2;']), false);
+  assert.equal(needsBlankLineBelow(-1, ['int a = 1;']), false);
 });
