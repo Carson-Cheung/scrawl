@@ -247,12 +247,12 @@ class WriteOnFilePanel implements vscode.Disposable {
     return this.document.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n';
   }
 
-  private plan(line: number, column: number): InsertPlan {
+  private plan(line: number, column: number, inserted?: string): InsertPlan {
     const lines: string[] = [];
     for (let i = 0; i < this.document.lineCount; i++) {
       lines.push(this.document.lineAt(i).text);
     }
-    return planInsertion({ line, column }, lines, this.eol(), getIndentStyle(this.document));
+    return planInsertion({ line, column }, lines, this.eol(), getIndentStyle(this.document), inserted);
   }
 
   private async recognize(message: Extract<FileWebviewMessage, { type: 'recognize' }>): Promise<void> {
@@ -336,7 +336,7 @@ class WriteOnFilePanel implements vscode.Disposable {
     if (!text) {
       return undefined;
     }
-    const plan = this.plan(Math.max(0, Math.round(line)), Math.max(0, Math.round(column)));
+    const plan = this.plan(Math.max(0, Math.round(line)), Math.max(0, Math.round(column)), text);
     return this.insertAt(new vscode.Position(plan.line, plan.character), plan.prefix + text);
   }
 

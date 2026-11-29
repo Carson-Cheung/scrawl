@@ -67,6 +67,11 @@ export interface InsertPlan {
 /** Writing further than this many columns past the end of a line gets a separating space. */
 export const GAP_FOR_SPACE = 2;
 
+const NEVER_SPACE_AFTER = /[\s(\[.!~@'"`]$/;
+const NEVER_SPACE_BEFORE = /^[\s.,;:)\]}\(\[]/;
+const WORD_CHAR_END = /[A-Za-z0-9]$/;
+const WORD_CHAR_START = /^[A-Za-z0-9]/;
+
 /** Visual width of `text`, with tabs expanded to the next tab stop. */
 export function visualWidth(text: string, tabSize: number): number {
   let col = 0;
@@ -111,10 +116,17 @@ export function snapToIndent(column: number, unit: number): number {
  *   indentation to the written column, snapped to the indent unit.
  * - On a blank line: indentation to the snapped column, keeping any that is there.
  * - Inside a line's text: at that column.
- * - Past the end of a line: appended, with a space when the writing was clearly
- *   apart from the text and the line does not already end in whitespace.
+ * - Past the end of a line: appended, adding a space when the writing was
+ *   clearly apart from the text or forms a separate token/word beside it, and
+ *   the line does not already end in whitespace.
  */
-export function planInsertion(target: Placement, lines: string[], eol: string, style: IndentStyle): InsertPlan {
+export function planInsertion(
+  target: Placement,
+  lines: string[],
+  eol: string,
+  style: IndentStyle,
+  inserted?: string,
+): InsertPlan {
   const doc = lines.length ? lines : [''];
   const last = doc.length - 1;
   const line = Math.max(0, Math.floor(target.line));
@@ -131,11 +143,20 @@ export function planInsertion(target: Placement, lines: string[], eol: string, s
   }
 
   const width = visualWidth(text, style.tabSize);
-  if (column <= width) {
+  if (column < width) {
     return { line, character: charAtColumn(text, column, style.tabSize), prefix: '' };
   }
-  const space = column - width > GAP_FOR_SPACE && !/\s$/.test(text) ? ' ' : '';
-  return { line, character: text.length, prefix: space };
+  if (column === width) {
+    const wordBreak =
+      inserted !== undefined && WORD_CHAR_END.test(text) && WORD_CHAR_START.test(inserted);
+    return { line, character: text.length, prefix: wordBreak ? ' ' : '' };
+  }
+  const wantsSpace =
+    !/\s$/.test(text) &&
+    !(inserted !== undefined && /^\s/.test(inserted)) &&
+    (column - width > GAP_FOR_SPACE ||
+      (inserted !== undefined && !NEVER_SPACE_AFTER.test(text) && !NEVER_SPACE_BEFORE.test(inserted)));
+  return { line, character: text.length, prefix: wantsSpace ? ' ' : '' };
 }
 
 /** A content change reported by the editor, in pre-change coordinates. */

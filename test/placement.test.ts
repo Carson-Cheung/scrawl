@@ -155,3 +155,26 @@ test('resolveLineHeight follows editor.lineHeight rules', () => {
   assert.equal(resolveLineHeight(14, 22), 22);
   assert.equal(resolveLineHeight(14, 8), 8);
 });
+
+test('writing a word beside an existing word adds a separating space', () => {
+  assert.deepEqual(planInsertion({ line: 0, column: 3 }, ['int'], '\n', spaces4, 'target'), { line: 0, character: 3, prefix: ' ' });
+  assert.deepEqual(planInsertion({ line: 0, column: 4 }, ['int'], '\n', spaces4, 'target'), { line: 0, character: 3, prefix: ' ' });
+  assert.deepEqual(planInsertion({ line: 0, column: 5 }, ['int'], '\n', spaces4, 'target'), { line: 0, character: 3, prefix: ' ' });
+  assert.deepEqual(planInsertion({ line: 0, column: 11 }, ['int target'], '\n', spaces4, '='), { line: 0, character: 10, prefix: ' ' });
+  assert.deepEqual(planInsertion({ line: 0, column: 13 }, ['int target ='], '\n', spaces4, '5'), { line: 0, character: 12, prefix: ' ' });
+  assert.deepEqual(planInsertion({ line: 0, column: 5 }, ['foo,'], '\n', spaces4, 'bar'), { line: 0, character: 4, prefix: ' ' });
+});
+
+test('attaching punctuation, delimiters, underscores, and existing whitespace stay unpadded', () => {
+  for (const col of [8, 9, 10]) {
+    assert.deepEqual(planInsertion({ line: 0, column: col }, ['foo(bar)'], '\n', spaces4, ';'), { line: 0, character: 8, prefix: '' });
+    assert.deepEqual(planInsertion({ line: 0, column: col }, ['foo(bar)'], '\n', spaces4, '.baz'), { line: 0, character: 8, prefix: '' });
+    assert.deepEqual(planInsertion({ line: 0, column: col }, ['foo(bar)'], '\n', spaces4, ')'), { line: 0, character: 8, prefix: '' });
+  }
+  assert.deepEqual(planInsertion({ line: 0, column: 4 }, ['foo'], '\n', spaces4, '(x)'), { line: 0, character: 3, prefix: '' });
+  assert.deepEqual(planInsertion({ line: 0, column: 5 }, ['foo('], '\n', spaces4, 'bar'), { line: 0, character: 4, prefix: '' });
+  assert.deepEqual(planInsertion({ line: 0, column: 5 }, ['obj.'], '\n', spaces4, 'bar'), { line: 0, character: 4, prefix: '' });
+  assert.deepEqual(planInsertion({ line: 0, column: 4 }, ['item'], '\n', spaces4, '_count'), { line: 0, character: 4, prefix: '' });
+  assert.deepEqual(planInsertion({ line: 0, column: 5 }, ['int '], '\n', spaces4, 'target'), { line: 0, character: 4, prefix: '' });
+  assert.deepEqual(planInsertion({ line: 0, column: 4 }, ['int'], '\n', spaces4, ' target'), { line: 0, character: 3, prefix: '' });
+});
