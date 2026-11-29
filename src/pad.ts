@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { completionHints } from './completions';
 import { getConfig, toggleTurbo } from './config';
 import { CORRECTION_CONTEXT_LENGTH, correctCandidates, VocabularyCache } from './correct';
 import { ErrorReporter } from './errors';
@@ -168,19 +169,26 @@ export class PadViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
       if (controller.signal.aborted) {
         return;
       }
-      const candidates =
-        document && cursor
-          ? correctCandidates(
-              recognized,
-              this.vocabulary.get(document.uri.toString(), document.version, () => document.getText()),
-              document.getText(
-                new vscode.Range(
-                  document.positionAt(Math.max(0, document.offsetAt(cursor) - CORRECTION_CONTEXT_LENGTH)),
-                  cursor,
-                ),
-              ),
-            )
-          : recognized.slice(0, 8);
+      let candidates: string[];
+      if (document && cursor) {
+        const hints = await completionHints(document, cursor);
+        if (controller.signal.aborted) {
+          return;
+        }
+        candidates = correctCandidates(
+          recognized,
+          this.vocabulary.get(document.uri.toString(), document.version, () => document.getText(), document.languageId),
+          document.getText(
+            new vscode.Range(
+              document.positionAt(Math.max(0, document.offsetAt(cursor) - CORRECTION_CONTEXT_LENGTH)),
+              cursor,
+            ),
+          ),
+          hints,
+        );
+      } else {
+        candidates = recognized.slice(0, 8);
+      }
       const drawing: Drawing = {
         requestId: message.requestId,
         strokes,

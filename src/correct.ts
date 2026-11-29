@@ -7,6 +7,8 @@
  * and the brackets left open before the insertion point.
  */
 
+import { languageKeywords } from './keywords';
+
 const MAX_RESULTS = 8;
 const MAX_CORRECTIONS = 3;
 /** Further corrections are listed only when they score nearly as well as the best one. */
@@ -101,6 +103,12 @@ const SWAPS: Array<[string, string, number]> = [
   ['B', '8', 0.4],
   ['g', '9', 0.4],
   ['q', '9', 0.4],
+  ['t', '+', 0.35],
+  ['x', '*', 0.35],
+  ['v', '/', 0.4],
+  ['u', 'n', 0.35],
+  ['r', 'v', 0.35],
+  ['=', '-', 0.35],
 ];
 
 /** Characters that are often stray strokes or wrongly split words. */
@@ -242,10 +250,14 @@ export class Vocabulary extends Set<string> {
   }
 }
 
-export function buildVocabulary(text: string): Vocabulary {
+export function buildVocabulary(text: string, languageId?: string): Vocabulary {
   const vocab = new Vocabulary();
   for (const match of text.matchAll(/[A-Za-z_][A-Za-z0-9_]*|\d+(?:\.\d+)?/g)) {
     vocab.record(match[0]);
+  }
+  for (const kw of languageKeywords(languageId)) {
+    // Keywords do not bump `counts`, so words already in the document win ties.
+    vocab.add(kw);
   }
   if (text.length > 0) {
     vocab.model = new ClassModel(text);
@@ -256,17 +268,19 @@ export function buildVocabulary(text: string): Vocabulary {
   return vocab;
 }
 
-/** Rebuilds the vocabulary only when the document changed. */
+/** Rebuilds the vocabulary only when the document or language changed. */
 export class VocabularyCache {
   private key: string | undefined;
   private version = -1;
+  private languageId: string | undefined;
   private vocab: Vocabulary = new Vocabulary();
 
-  get(key: string, version: number, getText: () => string): Vocabulary {
-    if (this.key !== key || this.version !== version) {
-      this.vocab = buildVocabulary(getText());
+  get(key: string, version: number, getText: () => string, languageId?: string): Vocabulary {
+    if (this.key !== key || this.version !== version || this.languageId !== languageId) {
+      this.vocab = buildVocabulary(getText(), languageId);
       this.key = key;
       this.version = version;
+      this.languageId = languageId;
     }
     return this.vocab;
   }
@@ -427,8 +441,7 @@ function indexFor(vocab: Set<string>): Index {
   return index;
 }
 
-function isVocabPrefix(index: Index, prefix: string): boolean {
-  const list = index.sortedLower;
+function isPrefixIn(list: string[], prefix: string): boolean {
   let lo = 0;
   let hi = list.length;
   while (lo < hi) {
@@ -440,6 +453,10 @@ function isVocabPrefix(index: Index, prefix: string): boolean {
     }
   }
   return lo < list.length && list[lo].startsWith(prefix);
+}
+
+function isVocabPrefix(index: Index, prefix: string, hints?: Index): boolean {
+  return isPrefixIn(index.sortedLower, prefix) || (hints !== undefined && isPrefixIn(hints.sortedLower, prefix));
 }
 
 /** Longer exact matches are stronger evidence; single letters match by accident often. */
@@ -483,9 +500,46 @@ interface State {
   key: number;
 }
 
+const MAX_HINT_INDEX = 150;
+const HINT_ID = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+function buildHintIndex(hints: Iterable<string>, vocab: Set<string>): { set: Set<string>; index: Index } | undefined {
+  const set = new Set<string>();
+  const byLower = new Map<string, string>();
+  const canonicalList: Array<[string, Uint8Array]> = [];
+  for (const raw of hints) {
+    if (!HINT_ID.test(raw) || vocab.has(raw) || set.has(raw)) {
+      continue;
+    }
+    set.add(raw);
+    const lower = raw.toLowerCase();
+    if (!byLower.has(lower)) {
+      byLower.set(lower, raw);
+    }
+    canonicalList.push([raw, canonicalCodes(raw)]);
+    if (set.size >= MAX_HINT_INDEX) {
+      break;
+    }
+  }
+  if (set.size === 0) {
+    return undefined;
+  }
+  return {
+    set,
+    index: {
+      byLower,
+      sortedLower: [...byLower.keys()].sort(),
+      canonical: canonicalList,
+      closest: new Map(),
+    },
+  };
+}
+
 interface Search {
   vocab: Set<string>;
   index: Index;
+  hintSet: Set<string> | undefined;
+  hintIndex: Index | undefined;
   model: ClassModel | undefined;
   /** Vocabulary scans still allowed in this call. */
   lookups: number;
@@ -507,11 +561,12 @@ function finishToken(s: State, q: Search): void {
   if (s.fromDigit && tok.length === 1) {
     s.cost += DIGIT_TO_LETTER_COST;
   }
-  if (q.vocab.has(tok)) {
+  if (q.vocab.has(tok) || q.hintSet?.has(tok)) {
     s.cost -= reward(tok);
     return;
   }
-  const word = q.index.byLower.get(tok.toLowerCase());
+  const lower = tok.toLowerCase();
+  const word = q.index.byLower.get(lower) ?? q.hintIndex?.byLower.get(lower);
   if (word !== undefined) {
     s.cost += confusionDistance(tok, word) - reward(word);
     s.fixes = { start: s.tokStart, text: tok, word, next: s.fixes };
@@ -629,7 +684,7 @@ function guardedPositions(candidate: string): Set<number> {
 
 function rankKey(s: State, q: Search): number {
   let estimate = 0;
-  if (s.tok !== '' && !s.guard && !/^\d+$/.test(s.tok) && !isVocabPrefix(q.index, s.tok.toLowerCase())) {
+  if (s.tok !== '' && !s.guard && !/^\d+$/.test(s.tok) && !isVocabPrefix(q.index, s.tok.toLowerCase(), q.hintIndex)) {
     estimate = unknownCost(s.tok);
   }
   return s.cost + MODEL_WEIGHT * s.model + estimate + 0.01 * s.subs;
@@ -732,14 +787,30 @@ function snap(s: State, q: Search): { text: string; cost: number } {
   for (let f = s.fixes; f; f = f.next) {
     let word = f.word;
     if (word === undefined) {
-      if (!q.index.closest.has(f.text)) {
-        if (q.lookups <= 0) {
-          continue;
+      let vocabMatch: Match | undefined;
+      if (q.vocab.size > 0) {
+        if (!q.index.closest.has(f.text)) {
+          if (q.lookups > 0) {
+            q.lookups--;
+            q.index.closest.set(f.text, closestWord(f.text, q.vocab, q.index));
+          }
         }
-        q.lookups--;
-        q.index.closest.set(f.text, closestWord(f.text, q.vocab, q.index));
+        vocabMatch = q.index.closest.get(f.text);
       }
-      const match = q.index.closest.get(f.text);
+      let hintMatch: Match | undefined;
+      if (q.hintSet && q.hintIndex) {
+        if (!q.hintIndex.closest.has(f.text) && q.lookups > 0) {
+          q.lookups--;
+          q.hintIndex.closest.set(f.text, closestWord(f.text, q.hintSet, q.hintIndex));
+        }
+        hintMatch = q.hintIndex.closest.get(f.text);
+      }
+      const match =
+        vocabMatch && hintMatch
+          ? hintMatch.cost < vocabMatch.cost - EPSILON
+            ? hintMatch
+            : vocabMatch
+          : vocabMatch ?? hintMatch;
       if (!match) {
         continue;
       }
@@ -781,7 +852,12 @@ function normalizeCommas(text: string): string {
   return out;
 }
 
-export function correctCandidates(candidates: string[], vocab: Set<string>, preContext = ''): string[] {
+export function correctCandidates(
+  candidates: string[],
+  vocab: Set<string>,
+  preContext = '',
+  hints?: Iterable<string>,
+): string[] {
   const result: string[] = [];
   const seen = new Set<string>();
   const push = (value: string) => {
@@ -790,10 +866,13 @@ export function correctCandidates(candidates: string[], vocab: Set<string>, preC
       result.push(value);
     }
   };
-  if (vocab.size > 0 && candidates.length > 0) {
+  const builtHints = hints ? buildHintIndex(hints, vocab) : undefined;
+  if ((vocab.size > 0 || builtHints !== undefined) && candidates.length > 0) {
     const q: Search = {
       vocab,
       index: indexFor(vocab),
+      hintSet: builtHints?.set,
+      hintIndex: builtHints?.index,
       model: vocab instanceof Vocabulary ? vocab.model : undefined,
       lookups: MAX_LOOKUPS,
       commaSpace: vocab instanceof Vocabulary && vocab.commaSpace,

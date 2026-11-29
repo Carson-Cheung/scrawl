@@ -235,3 +235,39 @@ test('lone brackets stay ahead of lookalike 1-letter variable names', () => {
   assert.equal(correctCandidates(['}', 'l', ']', '3'], doc, 'for ')[0], '}');
   assert.equal(correctCandidates(['{', '(', 'l', '1'], doc, 'if (x) ')[0], '{');
 });
+
+test('code lookalike swaps resolve t/+, u/n, and x/* from context', () => {
+  const javaDoc = [
+    'int target = 0;',
+    'int nums = 1;',
+    'int sum = a + b + c + d + 1;',
+    'int prod = a * b * c * d * 2;',
+    'for (int i = 0; i < 10; i++) {',
+    '  sum = sum + i + 1;',
+    '  prod = prod * i * 2;',
+    '}',
+    'return target + sum + prod;',
+  ].join('\n');
+  const doc = buildVocabulary(javaDoc);
+  assert.equal(correctCandidates(['in+'], doc)[0], 'int');
+  assert.equal(correctCandidates(['+arget'], doc, 'int ')[0], 'target');
+  assert.equal(correctCandidates(['nams'], doc)[0], 'nums');
+  assert.equal(correctCandidates(['i t 1'], doc, 'int s = ')[0], 'i + 1');
+  assert.equal(correctCandidates(['i x 2'], doc, 'int p = ')[0], 'i * 2');
+});
+
+test('language keywords work on empty files while document words win ties', () => {
+  const javaEmpty = buildVocabulary('', 'java');
+  assert.equal(correctCandidates(['re+urn'], javaEmpty)[0], 'return');
+  assert.equal(correctCandidates(['in+'], javaEmpty)[0], 'int');
+
+  const doc = buildVocabulary('int abcd = 1; int abce = 2; int abce = 3;', 'java');
+  assert.equal(correctCandidates(['abcx'], doc)[0], 'abce');
+});
+
+test('completion hints resolve in-scope identifiers not yet in the file', () => {
+  const doc = buildVocabulary('Map<String, Integer> map = new HashMap<>();', 'java');
+  assert.equal(correctCandidates(['containsKey'], doc, 'map.')[0], 'containsKey');
+  assert.equal(correctCandidates(['c0ntainsKey'], doc, 'map.', ['containsKey', 'getValue'])[0], 'containsKey');
+  assert.equal(correctCandidates(['getVa1ue'], new Set(), 'map.', ['getValue'])[0], 'getValue');
+});

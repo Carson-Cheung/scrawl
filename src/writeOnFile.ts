@@ -1,5 +1,6 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { completionHints } from './completions';
 import { getConfig, getEditorFont, getIndentStyle, setWriteZoom, toggleTurbo } from './config';
 import { CORRECTION_CONTEXT_LENGTH, correctCandidates, VocabularyCache } from './correct';
 import { ErrorReporter } from './errors';
@@ -305,8 +306,17 @@ class WriteOnFilePanel implements vscode.Disposable {
       if (controller.signal.aborted) {
         return;
       }
-      const vocab = this.vocabulary.get(this.document.uri.toString(), this.document.version, () => this.document.getText());
-      const candidates = correctCandidates(recognized, vocab, textBefore(CORRECTION_CONTEXT_LENGTH)).slice(0, 5);
+      const vocab = this.vocabulary.get(
+        this.document.uri.toString(),
+        this.document.version,
+        () => this.document.getText(),
+        this.document.languageId,
+      );
+      const hints = await completionHints(this.document, position);
+      if (controller.signal.aborted) {
+        return;
+      }
+      const candidates = correctCandidates(recognized, vocab, textBefore(CORRECTION_CONTEXT_LENGTH), hints).slice(0, 5);
       const drawing: Drawing = {
         requestId,
         strokes,
