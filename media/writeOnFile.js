@@ -13,6 +13,8 @@
   const chooser = document.getElementById('chooser');
   const statusEl = document.getElementById('status');
   const engineEl = document.getElementById('engine');
+  const caretEl = document.getElementById('caret');
+  const inkCanvas = document.getElementById('ink');
 
   const SCROLL_GUARD_MS = 150;
   let delay = 800;
@@ -23,6 +25,25 @@
   let guardUntil = 0;
   let lastSentLine = -1;
   let scrollFrame = 0;
+  // One element per document line, so an edit only rebuilds the lines it touched.
+  let lineNodes = [];
+  let lineKeys = [];
+  let colorsKey = '';
+  let virtualCount = 0;
+  let caret = null;
+  const virtualNode = document.createTextNode('');
+  text.appendChild(virtualNode);
+  // Room below the end of the file to scroll to and write in.
+  const EXTRA_VIRTUAL_LINES = 20;
+
+  const setTurbo = ScrawlInk.setupTurbo(document.getElementById('turbo'), vscode);
+  ScrawlInk.reportInputFocus(vscode);
+  const toast = ScrawlInk.createToast(
+    document.getElementById('toast'),
+    (from, to) => vscode.postMessage({ type: 'replaceInsert', from, to }),
+    positionToast,
+  );
+  let toastBounds = null;
 
   const ink = ScrawlInk.createInk(document.getElementById('ink'), {
     toContent(e) {
@@ -37,6 +58,7 @@
       clearTimeout(timer);
       requestId++;
       hideChooser();
+      toast.hide();
       setStatus('');
     },
     onStrokeEnd() {
@@ -96,19 +118,27 @@
   }
 
   function positionChooser() {
-    if (!pending) {
-      return;
+    if (pending) {
+      placeNear(chooser, pending.bounds);
     }
-    const b = pending.bounds;
+  }
+
+  function positionToast() {
+    if (toast.isVisible() && toastBounds) {
+      placeNear(document.getElementById('toast'), toastBounds);
+    }
+  }
+
+  function placeNear(el, b) {
     const width = stage.clientWidth;
     const height = stage.clientHeight;
-    const left = Math.max(4, Math.min(b.minX - scroller.scrollLeft, width - chooser.offsetWidth - 4));
+    const left = Math.max(4, Math.min(b.minX - scroller.scrollLeft, width - el.offsetWidth - 4));
     let top = b.maxY - scroller.scrollTop + 8;
-    if (top + chooser.offsetHeight > height - 4) {
-      top = b.minY - scroller.scrollTop - chooser.offsetHeight - 8;
+    if (top + el.offsetHeight > height - 4) {
+      top = b.minY - scroller.scrollTop - el.offsetHeight - 8;
     }
-    chooser.style.left = left + 'px';
-    chooser.style.top = Math.max(4, top) + 'px';
+    el.style.left = left + 'px';
+    el.style.top = Math.max(4, top) + 'px';
   }
 
   function choose(value) {
@@ -205,6 +235,102 @@
     }
   }
 
+  // Document text only ever goes into text nodes; colors are set through the CSSOM.
+  function buildLine(lineText, tokens, syntax) {
+    const node = document.createElement('span');
+    if (!syntax || !tokens || !tokens.length) {
+      node.textContent = lineText + '\n';
+      return node;
+    }
+    let pos = 0;
+    for (let i = 0; i + 2 < tokens.length; i += 3) {
+      const piece = lineText.slice(pos, pos + tokens[i]);
+      pos += tokens[i];
+      const color = tokens[i + 1];
+      const style = tokens[i + 2];
+      if (color === syntax.defaultColor && !style) {
+        node.appendChild(document.createTextNode(piece));
+        continue;
+      }
+      const span = document.createElement('span');
+      span.textContent = piece;
+      if (color !== syntax.defaultColor && typeof syntax.colors[color] === 'string') {
+        span.style.color = syntax.colors[color];
+      }
+      if (style & 1) {
+        span.style.fontStyle = 'italic';
+      }
+      if (style & 2) {
+        span.style.fontWeight = 'bold';
+      }
+      const decoration = (style & 4 ? 'underline ' : '') + (style & 8 ? 'line-through' : '');
+      if (decoration) {
+        span.style.textDecoration = decoration.trim();
+      }
+      node.appendChild(span);
+    }
+    node.appendChild(document.createTextNode(lineText.slice(pos) + '\n'));
+    return node;
+  }
+
+  function renderLines(lines, syntax) {
+    const key = syntax ? syntax.colors.join(',') : '';
+    if (key !== colorsKey) {
+      colorsKey = key;
+      lineKeys = lineKeys.map(() => null);
+    }
+    for (let i = 0; i < lines.length; i++) {
+      const tokens = syntax ? syntax.tokens[i] : null;
+      const lineKey = lines[i] + '\u0000' + (tokens && tokens.length ? tokens.join(',') : '');
+      if (i < lineNodes.length) {
+        if (lineKeys[i] !== lineKey) {
+          const node = buildLine(lines[i], tokens, syntax);
+          text.replaceChild(node, lineNodes[i]);
+          lineNodes[i] = node;
+          lineKeys[i] = lineKey;
+        }
+      } else {
+        const node = buildLine(lines[i], tokens, syntax);
+        text.insertBefore(node, virtualNode);
+        lineNodes.push(node);
+        lineKeys.push(lineKey);
+      }
+    }
+    while (lineNodes.length > lines.length) {
+      text.removeChild(lineNodes.pop());
+      lineKeys.pop();
+    }
+  }
+
+  function updateVirtualLines() {
+    const count = Math.ceil(scroller.clientHeight / Math.max(lineHeight, 1)) + EXTRA_VIRTUAL_LINES;
+    if (count !== virtualCount) {
+      virtualCount = count;
+      virtualNode.data = '\n'.repeat(count);
+      renderGutter();
+    }
+  }
+
+  let lineCount = 0;
+  function renderGutter() {
+    const numbers = [];
+    for (let i = 1; i <= lineCount; i++) {
+      numbers.push(i);
+    }
+    gutter.textContent = numbers.join('\n') + '\n' + '\n'.repeat(virtualCount);
+  }
+
+  function positionCaret() {
+    caretEl.hidden = !caret;
+    if (!caret) {
+      return;
+    }
+    const m = metrics();
+    caretEl.style.top = m.paddingTop + caret.line * lineHeight + 'px';
+    caretEl.style.left = m.textLeft + caret.column * m.charWidth + 'px';
+    caretEl.style.height = lineHeight + 'px';
+  }
+
   function render(message) {
     const font = message.font;
     delay = message.delay;
@@ -213,16 +339,24 @@
     content.style.fontSize = font.size + 'px';
     content.style.lineHeight = font.lineHeight + 'px';
     content.style.tabSize = String(font.tabSize);
-    const numbers = [];
-    for (let i = 1; i <= message.lines.length; i++) {
-      numbers.push(i);
-    }
-    gutter.textContent = numbers.join('\n') + '\n';
-    text.textContent = message.lines.join('\n') + '\n';
+    renderLines(message.lines, message.syntax);
+    lineCount = message.lines.length;
+    virtualCount = -1;
+    updateVirtualLines();
     probe.textContent = 'M'.repeat(100);
     engineEl.textContent = 'Engine: ' + (message.engine === 'windows' ? 'Windows (offline)' : 'Google (online)');
+    setTurbo(!!message.turbo);
+    caret = message.caret;
+    positionCaret();
     positionChooser();
+    positionToast();
     ink.redraw();
+  }
+
+  function showInserted(message) {
+    toastBounds = ink.bounds();
+    resetInk();
+    toast.show(message.text, message.alternatives || []);
   }
 
   function applyEditorScroll(line) {
@@ -234,6 +368,7 @@
   scroller.addEventListener('scroll', () => {
     ink.redraw();
     positionChooser();
+    positionToast();
     if (Date.now() < guardUntil || scrollFrame) {
       return;
     }
@@ -247,7 +382,7 @@
     });
   });
 
-  document.getElementById('ink').addEventListener(
+  inkCanvas.addEventListener(
     'wheel',
     (e) => {
       const factor = e.deltaMode === 1 ? lineHeight : e.deltaMode === 2 ? scroller.clientHeight : 1;
@@ -258,7 +393,9 @@
 
   new ResizeObserver(() => {
     ink.resize(scroller.clientWidth, scroller.clientHeight);
+    updateVirtualLines();
     positionChooser();
+    positionToast();
   }).observe(scroller);
 
   ScrawlInk.labelHistoryButtons(document.getElementById('undo'), document.getElementById('redo'));
@@ -285,6 +422,20 @@
         e.preventDefault();
         choose(pending.candidates[Number(e.key) - 1]);
       }
+    } else if (
+      e.key === 'Enter' &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey &&
+      !e.shiftKey &&
+      ink.isEmpty() &&
+      !ink.isDrawing() &&
+      e.target.tagName !== 'BUTTON' &&
+      e.target.tagName !== 'INPUT'
+    ) {
+      e.preventDefault();
+      toast.hide();
+      vscode.postMessage({ type: 'newline' });
     }
   });
 
@@ -303,9 +454,10 @@
           showChooser(message.candidates, message.line, message.column);
         }
         break;
-      case 'cleared':
+      case 'inserted':
         if (message.requestId === requestId) {
-          resetInk();
+          setStatus('');
+          showInserted(message);
         }
         break;
       case 'status':

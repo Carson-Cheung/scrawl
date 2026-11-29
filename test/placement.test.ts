@@ -1,72 +1,151 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { placeInk, resolveLineHeight } from '../src/placement';
+import {
+  charAtColumn,
+  indentText,
+  IndentStyle,
+  placeInk,
+  planInsertion,
+  resolveLineHeight,
+  shiftOffset,
+  visualWidth,
+} from '../src/placement';
 
 const metrics = { lineHeight: 20, charWidth: 8, paddingTop: 10, textLeft: 50 };
 const at = (x: number, y: number) => ({ x, y });
 const box = (minX: number, minY: number, maxX: number, maxY: number) => ({ minX, minY, maxX, maxY });
+const spaces4: IndentStyle = { insertSpaces: true, tabSize: 4, indentSize: 4 };
+const tabs4: IndentStyle = { insertSpaces: false, tabSize: 4, indentSize: 4 };
 
 test('picks the line under the starting point', () => {
   // line 0 spans y 10..30, line 1 spans 30..50, line 2 spans 50..70
-  assert.equal(placeInk(box(50, 12, 60, 28), at(50, 12), metrics, [10, 10, 10]).line, 0);
-  assert.equal(placeInk(box(50, 32, 60, 48), at(50, 32), metrics, [10, 10, 10]).line, 1);
-  assert.equal(placeInk(box(50, 52, 60, 68), at(50, 52), metrics, [10, 10, 10]).line, 2);
+  assert.equal(placeInk(box(50, 12, 60, 28), at(50, 12), metrics).line, 0);
+  assert.equal(placeInk(box(50, 32, 60, 48), at(50, 32), metrics).line, 1);
+  assert.equal(placeInk(box(50, 52, 60, 68), at(50, 52), metrics).line, 2);
 });
 
 test('line boundaries', () => {
-  assert.equal(placeInk(box(50, 10, 60, 28), at(50, 29.9), metrics, [10, 10, 10]).line, 0);
-  assert.equal(placeInk(box(50, 10, 60, 48), at(50, 30), metrics, [10, 10, 10]).line, 1);
+  assert.equal(placeInk(box(50, 10, 60, 28), at(50, 29.9), metrics).line, 0);
+  assert.equal(placeInk(box(50, 10, 60, 48), at(50, 30), metrics).line, 1);
 });
 
 test('large writing spanning several lines goes where it started', () => {
   // box covers lines 1..4 but the first stroke began on line 1
-  const lines = [10, 10, 10, 10, 10, 10];
-  assert.equal(placeInk(box(50, 35, 200, 115), at(52, 40), metrics, lines).line, 1);
+  assert.equal(placeInk(box(50, 35, 200, 115), at(52, 40), metrics).line, 1);
 });
 
 test('the bounding box height does not influence the line', () => {
-  const small = placeInk(box(50, 52, 60, 68), at(55, 55), metrics, [10, 10, 10, 10, 10]);
-  const big = placeInk(box(50, 52, 60, 200), at(55, 55), metrics, [10, 10, 10, 10, 10]);
+  const small = placeInk(box(50, 52, 60, 68), at(55, 55), metrics);
+  const big = placeInk(box(50, 52, 60, 200), at(55, 55), metrics);
   assert.equal(small.line, big.line);
 });
 
-test('clamps the line to the document', () => {
-  assert.equal(placeInk(box(50, -100, 60, -90), at(50, -100), metrics, [5, 5]).line, 0);
-  assert.equal(placeInk(box(50, 900, 60, 950), at(50, 900), metrics, [5, 5]).line, 1);
+test('lines above the document clamp to 0, lines below it are kept', () => {
+  assert.equal(placeInk(box(50, -100, 60, -90), at(50, -100), metrics).line, 0);
+  assert.equal(placeInk(box(50, 900, 60, 950), at(50, 900), metrics).line, 44);
 });
 
 test('column comes from the left edge in character widths', () => {
-  assert.equal(placeInk(box(50, 12, 90, 28), at(50, 12), metrics, [20]).column, 0);
-  assert.equal(placeInk(box(50 + 8 * 5, 12, 200, 28), at(90, 12), metrics, [20]).column, 5);
-  assert.equal(placeInk(box(50 + 8 * 5 + 3, 12, 200, 28), at(93, 12), metrics, [20]).column, 5);
-  assert.equal(placeInk(box(50 + 8 * 5 + 5, 12, 200, 28), at(95, 12), metrics, [20]).column, 6);
+  assert.equal(placeInk(box(50, 12, 90, 28), at(50, 12), metrics).column, 0);
+  assert.equal(placeInk(box(50 + 8 * 5, 12, 200, 28), at(90, 12), metrics).column, 5);
+  assert.equal(placeInk(box(50 + 8 * 5 + 3, 12, 200, 28), at(93, 12), metrics).column, 5);
+  assert.equal(placeInk(box(50 + 8 * 5 + 5, 12, 200, 28), at(95, 12), metrics).column, 6);
 });
 
 test('writing left of the text starts at column 0', () => {
-  assert.equal(placeInk(box(0, 12, 20, 28), at(0, 12), metrics, [20]).column, 0);
+  assert.equal(placeInk(box(0, 12, 20, 28), at(0, 12), metrics).column, 0);
 });
 
-test('writing past the end of the line appends at the end', () => {
-  assert.equal(placeInk(box(900, 12, 950, 28), at(900, 12), metrics, [12]).column, 12);
-});
-
-test('column is limited by the length of the chosen line', () => {
-  const p = placeInk(box(50 + 8 * 10, 32, 300, 48), at(130, 32), metrics, [30, 4]);
-  assert.deepEqual(p, { line: 1, column: 4 });
-});
-
-test('empty document and empty lines', () => {
-  assert.deepEqual(placeInk(box(300, 300, 320, 320), at(300, 300), metrics, []), { line: 0, column: 0 });
-  assert.deepEqual(placeInk(box(300, 12, 320, 28), at(300, 12), metrics, [0]), { line: 0, column: 0 });
+test('the column is not limited to the line length', () => {
+  assert.equal(placeInk(box(900, 12, 950, 28), at(900, 12), metrics).column, 106);
 });
 
 test('degenerate metrics fall back to the origin', () => {
   const bad = { lineHeight: 0, charWidth: 0, paddingTop: 0, textLeft: 0 };
-  assert.deepEqual(placeInk(box(100, 100, 120, 120), at(100, 100), bad, [10, 10]), { line: 0, column: 0 });
+  assert.deepEqual(placeInk(box(100, 100, 120, 120), at(100, 100), bad), { line: 0, column: 0 });
 });
 
 test('a non-finite starting point falls back to line 0', () => {
-  assert.equal(placeInk(box(50, 12, 60, 28), at(NaN, NaN), metrics, [10, 10]).line, 0);
+  assert.equal(placeInk(box(50, 12, 60, 28), at(NaN, NaN), metrics).line, 0);
+});
+
+test('visual width and columns expand tabs to tab stops', () => {
+  assert.equal(visualWidth('ab', 4), 2);
+  assert.equal(visualWidth('\tx', 4), 5);
+  assert.equal(visualWidth('a\tb', 4), 5);
+  assert.equal(charAtColumn('\tfoo', 4, 4), 1);
+  assert.equal(charAtColumn('\tfoo', 1, 4), 0);
+  assert.equal(charAtColumn('\tfoo', 3, 4), 1);
+  assert.equal(charAtColumn('abc', 2, 4), 2);
+  assert.equal(charAtColumn('abc', 9, 4), 3);
+});
+
+test('indentation text follows insertSpaces and tabSize', () => {
+  assert.equal(indentText(8, spaces4), '        ');
+  assert.equal(indentText(8, tabs4), '\t\t');
+  assert.equal(indentText(6, tabs4), '\t  ');
+  assert.equal(indentText(0, tabs4), '');
+});
+
+test('inside a line the text goes at the written column', () => {
+  assert.deepEqual(planInsertion({ line: 0, column: 3 }, ['foo(bar)'], '\n', spaces4), { line: 0, character: 3, prefix: '' });
+  assert.deepEqual(planInsertion({ line: 0, column: 8 }, ['foo(bar)'], '\n', spaces4), { line: 0, character: 8, prefix: '' });
+  // A tab counts as the columns it covers.
+  assert.deepEqual(planInsertion({ line: 0, column: 5 }, ['\tfoo'], '\n', tabs4), { line: 0, character: 2, prefix: '' });
+});
+
+test('writing just past the end appends without a space', () => {
+  assert.deepEqual(planInsertion({ line: 0, column: 10 }, ['foo(bar)'], '\n', spaces4), { line: 0, character: 8, prefix: '' });
+});
+
+test('writing clearly past the end appends with one space', () => {
+  assert.deepEqual(planInsertion({ line: 0, column: 11 }, ['foo(bar)'], '\n', spaces4), { line: 0, character: 8, prefix: ' ' });
+  assert.deepEqual(planInsertion({ line: 0, column: 30 }, ['foo, '], '\n', spaces4), { line: 0, character: 5, prefix: '' });
+});
+
+test('an empty line is indented to the written column, snapped to the indent unit', () => {
+  assert.deepEqual(planInsertion({ line: 1, column: 5 }, ['a', '', 'b'], '\n', spaces4), { line: 1, character: 0, prefix: '    ' });
+  assert.deepEqual(planInsertion({ line: 1, column: 7 }, ['a', '', 'b'], '\n', spaces4), { line: 1, character: 0, prefix: '        ' });
+  assert.deepEqual(planInsertion({ line: 1, column: 1 }, ['a', '', 'b'], '\n', spaces4), { line: 1, character: 0, prefix: '' });
+  assert.deepEqual(planInsertion({ line: 1, column: 8 }, ['a', '', 'b'], '\n', tabs4), { line: 1, character: 0, prefix: '\t\t' });
+  const twoSpaces: IndentStyle = { insertSpaces: true, tabSize: 4, indentSize: 2 };
+  assert.deepEqual(planInsertion({ line: 0, column: 1 }, [''], '\n', twoSpaces), { line: 0, character: 0, prefix: '  ' });
+});
+
+test('a whitespace-only line keeps its indentation and adds what is missing', () => {
+  assert.deepEqual(planInsertion({ line: 0, column: 8 }, ['    '], '\n', spaces4), { line: 0, character: 4, prefix: '    ' });
+  assert.deepEqual(planInsertion({ line: 0, column: 0 }, ['    '], '\n', spaces4), { line: 0, character: 4, prefix: '' });
+});
+
+test('below the end of the document, line breaks and indentation come first', () => {
+  assert.deepEqual(planInsertion({ line: 4, column: 4 }, ['a', 'bc'], '\n', spaces4), {
+    line: 1,
+    character: 2,
+    prefix: '\n\n\n    ',
+  });
+  assert.deepEqual(planInsertion({ line: 2, column: 0 }, ['a', ''], '\r\n', spaces4), { line: 1, character: 0, prefix: '\r\n' });
+  assert.deepEqual(planInsertion({ line: 1, column: 4 }, ['x'], '\n', tabs4), { line: 0, character: 1, prefix: '\n\t' });
+});
+
+test('an empty document is a single empty line', () => {
+  assert.deepEqual(planInsertion({ line: 0, column: 4 }, [], '\n', spaces4), { line: 0, character: 0, prefix: '    ' });
+  assert.deepEqual(planInsertion({ line: 2, column: 0 }, [''], '\n', spaces4), { line: 0, character: 0, prefix: '\n\n' });
+});
+
+test('shiftOffset follows edits before, at and around the offset', () => {
+  assert.equal(shiftOffset(10, [{ offset: 2, length: 0, text: 'abc' }]), 13);
+  assert.equal(shiftOffset(10, [{ offset: 10, length: 0, text: 'abc' }]), 13);
+  assert.equal(shiftOffset(10, [{ offset: 11, length: 3, text: '' }]), 10);
+  assert.equal(shiftOffset(10, [{ offset: 0, length: 4, text: '' }]), 6);
+  assert.equal(shiftOffset(10, [{ offset: 7, length: 3, text: '' }]), 7);
+  assert.equal(shiftOffset(10, [{ offset: 8, length: 5, text: 'xy' }]), 10);
+  assert.equal(
+    shiftOffset(10, [
+      { offset: 0, length: 0, text: 'zz' },
+      { offset: 8, length: 5, text: 'q' },
+    ]),
+    11,
+  );
 });
 
 test('resolveLineHeight follows editor.lineHeight rules', () => {

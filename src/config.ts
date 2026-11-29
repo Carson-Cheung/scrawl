@@ -1,12 +1,13 @@
 import * as vscode from 'vscode';
 import type { FontSettings } from './messages';
-import { resolveLineHeight } from './placement';
+import { IndentStyle, resolveLineHeight } from './placement';
+import { resolveTurbo } from './turbo';
 
 export interface ScrawlConfig {
   engine: 'google' | 'windows';
   language: string;
   recognizeDelay: number;
-  autoInsert: boolean;
+  turbo: boolean;
   symbols: string[];
 }
 
@@ -18,7 +19,7 @@ export function getConfig(): ScrawlConfig {
     engine,
     language: c.get<string>('language') || 'en',
     recognizeDelay: Math.max(100, c.get<number>('recognizeDelay') ?? 800),
-    autoInsert: c.get<boolean>('autoInsert') ?? false,
+    turbo: isTurbo(),
     symbols,
   };
 }
@@ -30,6 +31,41 @@ export function getEditorFont(document: vscode.TextDocument): FontSettings {
     family: e.get<string>('fontFamily') || 'monospace',
     size,
     lineHeight: resolveLineHeight(size, e.get<number>('lineHeight') ?? 0),
-    tabSize: typeof e.get<unknown>('tabSize') === 'number' ? (e.get<number>('tabSize') as number) : 4,
+    tabSize: getIndentStyle(document).tabSize,
   };
+}
+
+function explicitBoolean(section: vscode.WorkspaceConfiguration, key: string): boolean | undefined {
+  const i = section.inspect<boolean>(key);
+  const value = i?.workspaceFolderValue ?? i?.workspaceValue ?? i?.globalValue;
+  return typeof value === 'boolean' ? value : undefined;
+}
+
+export function isTurbo(): boolean {
+  const c = vscode.workspace.getConfiguration('scrawl');
+  return resolveTurbo(explicitBoolean(c, 'turbo'), explicitBoolean(c, 'autoInsert'));
+}
+
+/** Flips Turbo in the user settings, and in the workspace too if it overrides them there. */
+export async function toggleTurbo(): Promise<boolean> {
+  const next = !isTurbo();
+  const c = vscode.workspace.getConfiguration('scrawl');
+  await c.update('turbo', next, vscode.ConfigurationTarget.Global);
+  const i = c.inspect<boolean>('turbo');
+  if (i?.workspaceValue !== undefined || c.inspect<boolean>('autoInsert')?.workspaceValue !== undefined) {
+    await c.update('turbo', next, vscode.ConfigurationTarget.Workspace);
+  }
+  return next;
+}
+
+/** Indentation for a document: the visible editor's options (which reflect detected indentation), else settings. */
+export function getIndentStyle(document: vscode.TextDocument): IndentStyle {
+  const editor = vscode.window.visibleTextEditors.find((e) => e.document === document);
+  const c = vscode.workspace.getConfiguration('editor', document);
+  const positive = (v: unknown): number | undefined => (typeof v === 'number' && v > 0 ? v : undefined);
+  const tabSize = positive(editor?.options.tabSize) ?? positive(c.get('tabSize')) ?? 4;
+  const insertSpaces =
+    typeof editor?.options.insertSpaces === 'boolean' ? editor.options.insertSpaces : (c.get<boolean>('insertSpaces') ?? true);
+  const indentSize = positive(editor?.options.indentSize) ?? positive(c.get('indentSize')) ?? tabSize;
+  return { insertSpaces, tabSize, indentSize };
 }

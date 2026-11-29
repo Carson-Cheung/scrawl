@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.0
+
+- Write on File shows syntax colors that match the editor: the grammar for the file's language and the current color theme are loaded from the installed extensions, including `editor.tokenColorCustomizations`. Only changed lines are retokenized. Files over 5000 lines and languages without a grammar stay plain.
+- The panel has blank space below the end of the file. Writing there adds the needed line breaks first.
+- Writing on an empty line, or below the file, indents the text to the written column, rounded to the indent step and using tabs or spaces like the editor.
+- Writing well past the end of a line adds a space before the text when the line does not already end in whitespace.
+- Columns account for tabs.
+- Line breaks, indentation and spaces added for placement are part of the insertion and undo together with it.
+- `Enter` in the panel starts a new line after the last inserted text, keeping its indentation, and a faint caret marks that spot.
+- Turbo mode: the top candidate is inserted right away, and a short-lived note offers up to three alternatives that replace it in one undoable step. Toggle it with the Turbo button in both views, `Ctrl+T` (`Cmd+T`) or **Scrawl: Toggle Turbo Mode**.
+- `scrawl.autoInsert` is renamed to `scrawl.turbo`; the old setting is still read when the new one is not set.
+
 ## 0.4.0
 
 - Correction rereads whole candidates, not just single words: punctuation and digits that the engine took for letters (or the reverse) are swapped back, so `old(.5).` can become `OldC, S),`.

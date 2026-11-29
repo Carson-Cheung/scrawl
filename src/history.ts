@@ -78,9 +78,31 @@ function shiftEntry(entry: Entry, dir: Direction, doc: DocChange[]): Entry {
 
 export function labelFor(changes: Change[]): string {
   const inserted = changes.find((c) => c.after)?.after;
-  const raw = inserted ?? 'Backspace';
+  const raw = inserted === undefined ? 'Backspace' : inserted.trim() || inserted;
   const text = raw.replace(/\r?\n/g, '\\n').replace(/\t/g, '\\t');
   return text.length > LABEL_LIMIT ? `${text.slice(0, LABEL_LIMIT)}...` : text;
+}
+
+/**
+ * Plans swapping the end of an entry's inserted text, `from`, for `to`: the
+ * document edits to make now, and the changes to record in place of the entry
+ * so a single undo goes back to the text before the original insertion.
+ */
+export function replaceTail(
+  entry: Entry,
+  from: string,
+  to: string,
+): { steps: { offset: number; expected: string; text: string }[]; changes: Change[] } | undefined {
+  if (!entry.valid || !from || !entry.changes.length || entry.changes.some((c) => !c.after.endsWith(from))) {
+    return undefined;
+  }
+  const edits = entry.changes.map((c) => ({ offset: c.offset + c.after.length - from.length, expected: from, text: to }));
+  const changes = flip(entry, 'undo').changes.map((c) => ({
+    offset: c.offset,
+    before: c.before,
+    after: c.after.slice(0, c.after.length - from.length) + to,
+  }));
+  return { steps: edits, changes };
 }
 
 interface Stacks {

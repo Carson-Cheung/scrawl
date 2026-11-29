@@ -19,38 +19,152 @@ export interface PlacementMetrics {
   textLeft: number;
 }
 
+/** A cell on the panel's grid: a line (possibly past the end of the document) and a visual column. */
 export interface Placement {
   line: number;
   column: number;
 }
 
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(Math.max(value, min), max);
-}
-
 /**
- * Maps a drawing to a document position. The line is the one under the point
- * where the first stroke began, so large writing that spills over neighbouring
- * lines still lands where it was started; the column comes from the left edge
- * of the bounding box.
+ * Maps a drawing to a grid cell. The line is the one under the point where the
+ * first stroke began, so large writing that spills over neighbouring lines
+ * still lands where it was started; the column comes from the left edge of the
+ * bounding box. The cell is not limited to the document: `planInsertion`
+ * decides how to reach it.
  */
-export function placeInk(bounds: InkBounds, start: InkPoint, metrics: PlacementMetrics, lines: number[]): Placement {
-  const lastLine = Math.max(lines.length - 1, 0);
+export function placeInk(bounds: InkBounds, start: InkPoint, metrics: PlacementMetrics): Placement {
   const { lineHeight, charWidth, paddingTop, textLeft } = metrics;
 
   let line = 0;
   if (lineHeight > 0) {
     const raw = Math.floor((start.y - paddingTop) / lineHeight);
-    line = clamp(Number.isFinite(raw) ? raw : 0, 0, lastLine);
+    line = Number.isFinite(raw) ? Math.max(raw, 0) : 0;
   }
 
   let column = 0;
   if (charWidth > 0) {
     const raw = Math.round((bounds.minX - textLeft) / charWidth);
-    column = clamp(Number.isFinite(raw) ? raw : 0, 0, lines[line] ?? 0);
+    column = Number.isFinite(raw) ? Math.max(raw, 0) : 0;
   }
 
   return { line, column };
+}
+
+export interface IndentStyle {
+  insertSpaces: boolean;
+  tabSize: number;
+  indentSize: number;
+}
+
+export interface InsertPlan {
+  /** Document position to insert at. */
+  line: number;
+  character: number;
+  /** Line breaks, indentation or a space to put before the text. */
+  prefix: string;
+}
+
+/** Writing further than this many columns past the end of a line gets a separating space. */
+export const GAP_FOR_SPACE = 2;
+
+/** Visual width of `text`, with tabs expanded to the next tab stop. */
+export function visualWidth(text: string, tabSize: number): number {
+  let col = 0;
+  for (const ch of text) {
+    col = ch === '\t' && tabSize > 0 ? (Math.floor(col / tabSize) + 1) * tabSize : col + 1;
+  }
+  return col;
+}
+
+/** Index of the character boundary in `text` nearest to visual `column`. */
+export function charAtColumn(text: string, column: number, tabSize: number): number {
+  let col = 0;
+  for (let i = 0; i < text.length; i++) {
+    const next = text[i] === '\t' && tabSize > 0 ? (Math.floor(col / tabSize) + 1) * tabSize : col + 1;
+    if (column < next) {
+      return column - col <= next - column ? i : i + 1;
+    }
+    col = next;
+  }
+  return text.length;
+}
+
+/** Whitespace that indents to visual `width` in the given style. */
+export function indentText(width: number, style: IndentStyle): string {
+  if (width <= 0) {
+    return '';
+  }
+  if (style.insertSpaces || style.tabSize <= 0) {
+    return ' '.repeat(width);
+  }
+  return '\t'.repeat(Math.floor(width / style.tabSize)) + ' '.repeat(width % style.tabSize);
+}
+
+export function snapToIndent(column: number, unit: number): number {
+  return unit > 0 ? Math.round(column / unit) * unit : column;
+}
+
+/**
+ * Works out where text written at `target` goes and what has to come before it.
+ *
+ * - Past the end of the document: line breaks up to the target line, then
+ *   indentation to the written column, snapped to the indent unit.
+ * - On a blank line: indentation to the snapped column, keeping any that is there.
+ * - Inside a line's text: at that column.
+ * - Past the end of a line: appended, with a space when the writing was clearly
+ *   apart from the text and the line does not already end in whitespace.
+ */
+export function planInsertion(target: Placement, lines: string[], eol: string, style: IndentStyle): InsertPlan {
+  const doc = lines.length ? lines : [''];
+  const last = doc.length - 1;
+  const line = Math.max(0, Math.floor(target.line));
+  const column = Math.max(0, Math.floor(target.column));
+  const indent = indentText(snapToIndent(column, style.indentSize), style);
+
+  if (line > last) {
+    return { line: last, character: doc[last].length, prefix: eol.repeat(line - last) + indent };
+  }
+
+  const text = doc[line];
+  if (text.trim() === '') {
+    return { line, character: text.length, prefix: indent.startsWith(text) ? indent.slice(text.length) : '' };
+  }
+
+  const width = visualWidth(text, style.tabSize);
+  if (column <= width) {
+    return { line, character: charAtColumn(text, column, style.tabSize), prefix: '' };
+  }
+  const space = column - width > GAP_FOR_SPACE && !/\s$/.test(text) ? ' ' : '';
+  return { line, character: text.length, prefix: space };
+}
+
+/** A content change reported by the editor, in pre-change coordinates. */
+export interface OffsetChange {
+  offset: number;
+  length: number;
+  text: string;
+}
+
+/**
+ * Moves a document offset through edits. Text inserted exactly at the offset
+ * pushes it along; an edit that covers it moves it to the end of the new text.
+ */
+export function shiftOffset(offset: number, changes: OffsetChange[]): number {
+  let shift = 0;
+  for (const c of changes) {
+    if (c.offset + c.length <= offset) {
+      shift += c.text.length - c.length;
+    } else if (c.offset < offset) {
+      let before = 0;
+      for (const d of changes) {
+        if (d !== c && d.offset + d.length <= c.offset) {
+          before += d.text.length - d.length;
+        }
+      }
+      return c.offset + before + c.text.length;
+    }
+  }
+  return offset + shift;
 }
 
 /** Mirrors how the editor interprets `editor.lineHeight`. */

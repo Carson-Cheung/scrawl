@@ -230,5 +230,104 @@
     redoButton.title = 'Redo (' + (mac ? 'Cmd+Shift+Z' : 'Ctrl+Y or Ctrl+Shift+Z') + ')';
   }
 
-  window.ScrawlInk = { createInk, historyKey, labelHistoryButtons };
+  /** Wires the Turbo toggle; returns a function that shows the current state. */
+  function setupTurbo(button, vscode) {
+    const mac = /Mac|iPhone|iPad/.test(navigator.platform || '');
+    button.addEventListener('click', () => vscode.postMessage({ type: 'toggleTurbo' }));
+    return function setTurbo(on) {
+      button.setAttribute('aria-pressed', on ? 'true' : 'false');
+      button.title =
+        'Turbo is ' +
+        (on ? 'on: the best candidate is inserted right away' : 'off: pick from the candidates') +
+        ' (' +
+        (mac ? 'Cmd+T' : 'Ctrl+T') +
+        ')';
+    };
+  }
+
+  /**
+   * The Ctrl+T keybinding lives in the workbench, which cannot see focus inside
+   * the webview, so tell it whether a text box has focus.
+   */
+  function reportInputFocus(vscode) {
+    let last = null;
+    const send = () => {
+      const el = document.activeElement;
+      const focused = !!el && el.tagName === 'INPUT';
+      if (focused !== last) {
+        last = focused;
+        vscode.postMessage({ type: 'inputFocus', focused });
+      }
+    };
+    document.addEventListener('focusin', send);
+    document.addEventListener('focusout', () => setTimeout(send, 0));
+    window.addEventListener('focus', () => {
+      last = null;
+      send();
+    });
+  }
+
+  const TOAST_MS = 4000;
+
+  /** Transient "Inserted: ..." note with alternatives that replace the insertion when clicked. */
+  function createToast(el, onReplace, onLayout) {
+    let timer = 0;
+    let hovered = false;
+
+    function hide() {
+      clearTimeout(timer);
+      el.hidden = true;
+      el.textContent = '';
+    }
+
+    function arm() {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (!hovered) {
+          hide();
+        }
+      }, TOAST_MS);
+    }
+
+    el.addEventListener('pointerenter', () => {
+      hovered = true;
+      clearTimeout(timer);
+    });
+    el.addEventListener('pointerleave', () => {
+      hovered = false;
+      arm();
+    });
+
+    function show(text, alternatives) {
+      el.textContent = '';
+      const label = document.createElement('span');
+      label.className = 'label';
+      label.textContent = 'Inserted: ';
+      const value = document.createElement('code');
+      value.textContent = text;
+      el.append(label, value);
+      for (const alt of alternatives) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'chip';
+        chip.title = 'Replace with this';
+        chip.textContent = alt;
+        chip.addEventListener('click', () => {
+          onReplace(text, alt);
+          hide();
+        });
+        el.appendChild(chip);
+      }
+      el.hidden = false;
+      hovered = false;
+      if (onLayout) {
+        onLayout();
+      }
+      arm();
+    }
+
+    return { show, hide, isVisible: () => !el.hidden };
+  }
+
+  window.ScrawlInk = { createInk, historyKey, labelHistoryButtons, setupTurbo, reportInputFocus, createToast };
 })();

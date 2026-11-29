@@ -2,8 +2,9 @@
   "name": "scrawl",
   "displayName": "Scrawl",
   "publisher": "scrawl",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Handwriting input for VS Code: write code with your mouse or pen.",
+  "icon": "media/logo.png",
   "license": "MIT",
   "categories": [
     "Other"
@@ -22,6 +23,10 @@
       {
         "command": "scrawl.openPad",
         "title": "Scrawl: Open Quick Pad"
+      },
+      {
+        "command": "scrawl.toggleTurbo",
+        "title": "Scrawl: Toggle Turbo Mode"
       }
     ],
     "keybindings": [
@@ -33,6 +38,12 @@
       {
         "command": "scrawl.openPad",
         "key": "ctrl+alt+j"
+      },
+      {
+        "command": "scrawl.toggleTurbo",
+        "key": "ctrl+t",
+        "mac": "cmd+t",
+        "when": "(activeWebviewPanelId == 'scrawl.writeOnFile' || focusedView == 'scrawl.pad') && !scrawl.textInputFocus && !editorTextFocus"
       }
     ],
     "menus": {
@@ -89,10 +100,16 @@
           "minimum": 100,
           "description": "Pause in milliseconds after the last stroke before the drawing is recognized."
         },
+        "scrawl.turbo": {
+          "type": "boolean",
+          "default": false,
+          "description": "Turbo mode: insert the top candidate right away, without the chooser. Toggle with Scrawl: Toggle Turbo Mode or the Turbo button."
+        },
         "scrawl.autoInsert": {
           "type": "boolean",
           "default": false,
-          "description": "Insert the top candidate without asking."
+          "description": "Insert the top candidate without asking.",
+          "deprecationMessage": "Renamed to scrawl.turbo. This value is still read when scrawl.turbo is not set."
         },
         "scrawl.symbols": {
           "type": "array",
@@ -123,10 +140,10 @@
   },
   "scripts": {
     "vscode:prepublish": "npm run build",
-    "build": "tsc -p . --noEmit && esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/extension.js",
-    "watch": "esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/extension.js --sourcemap --watch",
-    "test": "tsc -p . && node --test out/test/google.test.js out/test/placement.test.js out/test/correct.test.js out/test/history.test.js",
-    "package": "vsce package --allow-missing-repository"
+    "build": "tsc -p . --noEmit && esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --main-fields=module,main --outfile=dist/extension.js && node scripts/copy-wasm.js",
+    "watch": "node scripts/copy-wasm.js && esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --main-fields=module,main --outfile=dist/extension.js --sourcemap --watch",
+    "test": "tsc -p . && node --test out/test/google.test.js out/test/placement.test.js out/test/correct.test.js out/test/history.test.js out/test/syntax.test.js out/test/turbo.test.js",
+    "package": "vsce package --allow-missing-repository --no-dependencies"
   },
   "devDependencies": {
     "@types/node": "^20.19.43",
@@ -134,5 +151,10 @@
     "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.2",
     "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "jsonc-parser": "^3.3.1",
+    "vscode-oniguruma": "^2.0.1",
+    "vscode-textmate": "^9.3.2"
   }
 }

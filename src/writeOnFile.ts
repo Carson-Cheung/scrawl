@@ -1,16 +1,25 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { getConfig, getEditorFont } from './config';
+import { getConfig, getEditorFont, getIndentStyle, toggleTurbo } from './config';
 import { CORRECTION_CONTEXT_LENGTH, correctCandidates, VocabularyCache } from './correct';
 import { ErrorReporter } from './errors';
 import { HistoryService } from './historyService';
 import { WRITE_ON_FILE_BODY, webviewHtml } from './html';
-import { FileHostMessage, FileWebviewMessage, finiteOr, sanitizeStrokes } from './messages';
-import { placeInk } from './placement';
+import { FileHostMessage, FileWebviewMessage, finiteOr, sanitizeStrokes, SyntaxColors } from './messages';
+import { InsertPlan, placeInk, planInsertion, shiftOffset, visualWidth } from './placement';
 import { RecognizerService, PRE_CONTEXT_LENGTH } from './recognizers';
+import { SyntaxHighlighter } from './syntax/highlighter';
+import { DEFAULT_COLOR, LineTokenizer } from './syntax/tokens';
+import { TURBO_ALTERNATIVES } from './turbo';
 
 /** Ignore editor scroll events this long after we moved the editor ourselves. */
 const SCROLL_GUARD_MS = 250;
+/** Larger files are shown without syntax colors to keep every edit cheap. */
+const MAX_HIGHLIGHT_LINES = 5000;
+
+export function setInputFocusContext(focused: boolean): void {
+  void vscode.commands.executeCommand('setContext', 'scrawl.textInputFocus', focused);
+}
 
 class WriteOnFilePanel implements vscode.Disposable {
   readonly panel: vscode.WebviewPanel;
@@ -20,6 +29,11 @@ class WriteOnFilePanel implements vscode.Disposable {
   private guardUntil = 0;
   private ready = false;
   private readonly vocabulary = new VocabularyCache();
+  private tokenizer: LineTokenizer | undefined;
+  private tokenizerVersion = -1;
+  private highlightFailed = false;
+  /** Offset just after the last text Scrawl inserted; Enter adds a line there. */
+  private caret: number | undefined;
 
   constructor(
     private readonly document: vscode.TextDocument,
@@ -27,6 +41,7 @@ class WriteOnFilePanel implements vscode.Disposable {
     private readonly service: RecognizerService,
     private readonly errors: ErrorReporter,
     private readonly history: HistoryService,
+    private readonly highlighter: SyntaxHighlighter,
     onDispose: () => void,
   ) {
     this.panel = vscode.window.createWebviewPanel(
@@ -49,6 +64,12 @@ class WriteOnFilePanel implements vscode.Disposable {
       this.panel.webview.onDidReceiveMessage((m: FileWebviewMessage) => void this.onMessage(m)),
       vscode.workspace.onDidChangeTextDocument((e) => {
         if (e.document === this.document) {
+          if (this.caret !== undefined) {
+            this.caret = shiftOffset(
+              this.caret,
+              e.contentChanges.map((c) => ({ offset: c.rangeOffset, length: c.rangeLength, text: c.text })),
+            );
+          }
           this.scheduleRender();
         }
       }),
@@ -57,11 +78,16 @@ class WriteOnFilePanel implements vscode.Disposable {
           this.post({ type: 'scroll', line: e.visibleRanges[0]?.start.line ?? 0 });
         }
       }),
+      this.highlighter.onDidChange(() => {
+        this.tokenizer = undefined;
+        void this.highlighter.prepare(this.document.languageId).then(() => this.scheduleRender());
+      }),
       this.panel.onDidDispose(() => {
         this.release();
         onDispose();
       }),
     );
+    void this.highlighter.prepare(document.languageId).then((ok) => ok && this.scheduleRender());
   }
 
   reveal(): void {
@@ -77,17 +103,48 @@ class WriteOnFilePanel implements vscode.Disposable {
       lines.push(this.document.lineAt(i).text);
     }
     const config = getConfig();
+    const font = getEditorFont(this.document);
+    let caret: { line: number; column: number } | null = null;
+    if (this.caret !== undefined) {
+      const pos = this.document.positionAt(this.caret);
+      caret = { line: pos.line, column: visualWidth(lines[pos.line].slice(0, pos.character), font.tabSize) };
+    }
     this.post({
       type: 'render',
       lines,
-      font: getEditorFont(this.document),
+      font,
       engine: config.engine,
       delay: config.recognizeDelay,
+      turbo: config.turbo,
+      syntax: this.highlight(lines),
+      caret,
     });
   }
 
   dispose(): void {
     this.panel.dispose();
+  }
+
+  private highlight(lines: string[]): SyntaxColors | null {
+    if (this.highlightFailed || lines.length > MAX_HIGHLIGHT_LINES) {
+      return null;
+    }
+    try {
+      if (!this.tokenizer || this.tokenizerVersion !== this.highlighter.version) {
+        this.tokenizer = this.highlighter.createTokenizer(this.document.languageId);
+        this.tokenizerVersion = this.highlighter.version;
+      }
+      if (!this.tokenizer) {
+        return null;
+      }
+      return { colors: this.highlighter.colors(), defaultColor: DEFAULT_COLOR, tokens: this.tokenizer.update(lines) };
+    } catch (err) {
+      // A broken grammar should not take the panel down; show plain text from now on.
+      this.highlightFailed = true;
+      this.tokenizer = undefined;
+      this.highlighter.log(`tokenizing ${this.document.fileName} failed`, err);
+      return null;
+    }
   }
 
   private release(): void {
@@ -97,6 +154,7 @@ class WriteOnFilePanel implements vscode.Disposable {
     }
     this.disposables.forEach((d) => d.dispose());
     this.disposables.length = 0;
+    setInputFocusContext(false);
   }
 
   private post(message: FileHostMessage): void {
@@ -146,7 +204,33 @@ class WriteOnFilePanel implements vscode.Disposable {
       case 'insert':
         await this.insert(String(message.text ?? ''), finiteOr(message.line, 0), finiteOr(message.column, 0));
         break;
+      case 'newline':
+        await this.newline();
+        break;
+      case 'replaceInsert': {
+        const result = await this.history.replaceLast(this.document, String(message.from ?? ''), String(message.to ?? ''));
+        this.post({ type: 'status', ...result });
+        break;
+      }
+      case 'toggleTurbo':
+        await toggleTurbo();
+        break;
+      case 'inputFocus':
+        setInputFocusContext(message.focused === true);
+        break;
     }
+  }
+
+  private eol(): string {
+    return this.document.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n';
+  }
+
+  private plan(line: number, column: number): InsertPlan {
+    const lines: string[] = [];
+    for (let i = 0; i < this.document.lineCount; i++) {
+      lines.push(this.document.lineAt(i).text);
+    }
+    return planInsertion({ line, column }, lines, this.eol(), getIndentStyle(this.document));
   }
 
   private async recognize(message: Extract<FileWebviewMessage, { type: 'recognize' }>): Promise<void> {
@@ -156,14 +240,10 @@ class WriteOnFilePanel implements vscode.Disposable {
     const requestId = message.requestId;
     try {
       const strokes = sanitizeStrokes(message.strokes);
-      const lengths: number[] = [];
-      for (let i = 0; i < this.document.lineCount; i++) {
-        lengths.push(this.document.lineAt(i).text.length);
-      }
       const b = message.bounds;
       const p = message.start;
       const m = message.metrics;
-      const place = placeInk(
+      const target = placeInk(
         {
           minX: finiteOr(b?.minX, 0),
           minY: finiteOr(b?.minY, 0),
@@ -177,34 +257,36 @@ class WriteOnFilePanel implements vscode.Disposable {
           paddingTop: finiteOr(m?.paddingTop, 0),
           textLeft: finiteOr(m?.textLeft, 0),
         },
-        lengths,
       );
-      const position = this.document.validatePosition(new vscode.Position(place.line, place.column));
+      const plan = this.plan(target.line, target.column);
+      const position = new vscode.Position(plan.line, plan.character);
       const before = this.document.offsetAt(position);
-      const preContext = this.document.getText(
-        new vscode.Range(this.document.positionAt(Math.max(0, before - PRE_CONTEXT_LENGTH)), position),
-      );
+      const textBefore = (length: number) =>
+        this.document.getText(new vscode.Range(this.document.positionAt(Math.max(0, before - length)), position)) + plan.prefix;
       const recognized = await this.service.recognize(
         strokes,
         finiteOr(message.width, 0),
         finiteOr(message.height, 0),
-        preContext,
+        textBefore(PRE_CONTEXT_LENGTH).slice(-PRE_CONTEXT_LENGTH),
         controller.signal,
       );
       if (controller.signal.aborted) {
         return;
       }
       const vocab = this.vocabulary.get(this.document.uri.toString(), this.document.version, () => this.document.getText());
-      const localContext = this.document.getText(
-        new vscode.Range(this.document.positionAt(Math.max(0, before - CORRECTION_CONTEXT_LENGTH)), position),
-      );
-      const candidates = correctCandidates(recognized, vocab, localContext).slice(0, 5);
-      if (getConfig().autoInsert && candidates.length > 0) {
-        await this.insert(candidates[0], place.line, place.column);
-        this.post({ type: 'cleared', requestId });
+      const candidates = correctCandidates(recognized, vocab, textBefore(CORRECTION_CONTEXT_LENGTH)).slice(0, 5);
+      if (getConfig().turbo && candidates.length > 0) {
+        if (await this.insert(candidates[0], target.line, target.column)) {
+          this.post({
+            type: 'inserted',
+            requestId,
+            text: candidates[0],
+            alternatives: candidates.slice(1, 1 + TURBO_ALTERNATIVES),
+          });
+        }
         return;
       }
-      this.post({ type: 'candidates', requestId, candidates, line: place.line, column: place.column });
+      this.post({ type: 'candidates', requestId, candidates, line: target.line, column: target.column });
     } catch (err) {
       if (controller.signal.aborted) {
         return;
@@ -213,19 +295,39 @@ class WriteOnFilePanel implements vscode.Disposable {
     }
   }
 
-  private async insert(text: string, line: number, column: number): Promise<void> {
+  /** Inserts `text` at a grid cell, adding the line breaks, indentation or space the cell needs. */
+  private async insert(text: string, line: number, column: number): Promise<boolean> {
     if (!text) {
+      return false;
+    }
+    const plan = this.plan(Math.max(0, Math.round(line)), Math.max(0, Math.round(column)));
+    return this.insertAt(new vscode.Position(plan.line, plan.character), plan.prefix + text);
+  }
+
+  private async newline(): Promise<void> {
+    if (this.caret === undefined) {
+      this.post({ type: 'status', message: 'Write something first; Enter then starts a new line after it', error: false });
       return;
     }
-    const position = this.document.validatePosition(new vscode.Position(Math.max(0, Math.round(line)), Math.max(0, Math.round(column))));
+    const position = this.document.positionAt(this.caret);
+    const indent = /^[ \t]*/.exec(this.document.lineAt(position.line).text)?.[0] ?? '';
+    await this.insertAt(position, this.eol() + indent);
+  }
+
+  private async insertAt(position: vscode.Position, text: string): Promise<boolean> {
     const edit = new vscode.WorkspaceEdit();
     edit.insert(this.document.uri, position, text);
     const record = this.history.prepare(this.document, [{ range: new vscode.Range(position, position), text }]);
+    const start = this.document.offsetAt(position);
     if (await vscode.workspace.applyEdit(edit)) {
       record();
-    } else {
-      this.post({ type: 'error', message: this.errors.report(new Error('Could not edit the document.')) });
+      // Set after the edit: its change event has already moved the old caret.
+      this.caret = start + text.replace(/\r?\n/g, this.eol()).length;
+      this.scheduleRender();
+      return true;
     }
+    this.post({ type: 'error', message: this.errors.report(new Error('Could not edit the document.')) });
+    return false;
   }
 }
 
@@ -238,6 +340,7 @@ export class WriteOnFileManager implements vscode.Disposable {
     private readonly service: RecognizerService,
     private readonly errors: ErrorReporter,
     private readonly history: HistoryService,
+    private readonly highlighter: SyntaxHighlighter,
   ) {
     this.closeListener = vscode.workspace.onDidCloseTextDocument((doc) => {
       this.panels.get(doc.uri.toString())?.dispose();
@@ -255,8 +358,14 @@ export class WriteOnFileManager implements vscode.Disposable {
       existing.reveal();
       return;
     }
-    const panel = new WriteOnFilePanel(editor.document, this.context.extensionUri, this.service, this.errors, this.history, () =>
-      this.panels.delete(key),
+    const panel = new WriteOnFilePanel(
+      editor.document,
+      this.context.extensionUri,
+      this.service,
+      this.errors,
+      this.history,
+      this.highlighter,
+      () => this.panels.delete(key),
     );
     this.panels.set(key, panel);
   }

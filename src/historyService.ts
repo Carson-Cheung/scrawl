@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { Change, Direction, InsertionHistory, steps } from './history';
+import { Change, Direction, InsertionHistory, labelFor, replaceTail, steps } from './history';
 
 export interface EditSpec {
   range: vscode.Range;
@@ -53,6 +53,34 @@ export class HistoryService implements vscode.Disposable {
 
   redo(document: vscode.TextDocument): Promise<UndoResult> {
     return this.run(document, 'redo');
+  }
+
+  /**
+   * Swaps the end of the last insertion, `from`, for `to` and files the result
+   * as one history entry, so undo removes the replacement in one step.
+   */
+  async replaceLast(document: vscode.TextDocument, from: string, to: string): Promise<UndoResult> {
+    const uri = document.uri.toString();
+    const entry = this.history.take(uri, 'undo');
+    if (!entry) {
+      return { message: 'Nothing to replace', error: true };
+    }
+    const plan = replaceTail(entry, from, to);
+    const ranges = plan?.steps.map(
+      (s) => new vscode.Range(document.positionAt(s.offset), document.positionAt(s.offset + s.expected.length)),
+    );
+    if (!plan || !ranges || plan.steps.some((s, i) => document.getText(ranges[i]) !== s.expected)) {
+      this.history.restore(uri, entry, 'undo');
+      return { message: "Can't replace: the text was changed since", error: true };
+    }
+    const edit = new vscode.WorkspaceEdit();
+    plan.steps.forEach((s, i) => edit.replace(document.uri, ranges[i], s.text));
+    if (!(await vscode.workspace.applyEdit(edit))) {
+      this.history.restore(uri, entry, 'undo');
+      return { message: "Can't replace: the edit was rejected", error: true };
+    }
+    this.history.record(uri, plan.changes);
+    return { message: `Replaced with: ${labelFor(plan.changes)}`, error: false };
   }
 
   private async run(document: vscode.TextDocument, dir: Direction): Promise<UndoResult> {

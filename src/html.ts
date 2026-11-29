@@ -43,6 +43,7 @@ export const WRITE_ON_FILE_BODY = `
   <button id="undo" type="button" title="Undo (Ctrl+Z)">Undo</button>
   <button id="redo" type="button" title="Redo (Ctrl+Y)">Redo</button>
   <button id="clear" type="button">Clear</button>
+  <button id="turbo" type="button" aria-pressed="false">Turbo</button>
   <span id="engine"></span>
   <span id="status" role="status"></span>
 </div>
@@ -52,10 +53,12 @@ export const WRITE_ON_FILE_BODY = `
       <pre id="gutter"></pre>
       <pre id="text"></pre>
       <span id="probe" aria-hidden="true"></span>
+      <div id="caret" hidden></div>
     </div>
   </div>
   <canvas id="ink"></canvas>
   <div id="chooser" hidden></div>
+  <div id="toast" class="toast" role="status" hidden></div>
 </div>`;
 
 export const PAD_BODY = `
@@ -75,7 +78,9 @@ export const PAD_BODY = `
       <button id="undo" type="button" title="Undo (Ctrl+Z)">Undo</button>
       <button id="redo" type="button" title="Redo (Ctrl+Y)">Redo</button>
       <button id="clear" type="button">Clear</button>
+      <button id="turbo" type="button" aria-pressed="false">Turbo</button>
     </div>
+    <div id="toast" class="toast" role="status" hidden></div>
     <div id="meta"><span id="engine"></span> <span id="status" role="status"></span></div>
   </div>
 </div>`;

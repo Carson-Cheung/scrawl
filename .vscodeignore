@@ -9,3 +9,4 @@ package-lock.json
 CONTRIBUTING.md
 **/*.map
 *.vsix
+scripts/copy-wasm.js

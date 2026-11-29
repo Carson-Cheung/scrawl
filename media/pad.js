@@ -17,6 +17,12 @@
   let requestId = 0;
   let current = [];
 
+  const setTurbo = ScrawlInk.setupTurbo(document.getElementById('turbo'), vscode);
+  ScrawlInk.reportInputFocus(vscode);
+  const toast = ScrawlInk.createToast(document.getElementById('toast'), (from, to) =>
+    vscode.postMessage({ type: 'replaceInsert', from, to }),
+  );
+
   const ink = ScrawlInk.createInk(canvas, {
     toContent(e) {
       const rect = canvas.getBoundingClientRect();
@@ -26,6 +32,7 @@
       clearTimeout(timer);
       requestId++;
       hideCandidates();
+      toast.hide();
       setStatus('');
     },
     onStrokeEnd() {
@@ -148,6 +155,7 @@
 
   function init(message) {
     delay = message.delay;
+    setTurbo(!!message.turbo);
     engineEl.textContent = 'Engine: ' + (message.engine === 'windows' ? 'Windows (offline)' : 'Google (online)');
     symbolsEl.textContent = '';
     for (const symbol of message.symbols) {
@@ -200,9 +208,10 @@
           showCandidates(message.candidates);
         }
         break;
-      case 'cleared':
+      case 'inserted':
         if (message.requestId === requestId) {
           resetInk();
+          toast.show(message.text, message.alternatives || []);
         }
         break;
       case 'status':
