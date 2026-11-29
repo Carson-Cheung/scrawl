@@ -66,7 +66,7 @@ The engine retrains in the background a few seconds after new samples come in, w
 
 The **Practice** tab asks you to write short snippets taken from the file you were editing (or built-in examples such as `cash(OldC, S),`) and shows what the engine reads. Correct the text if needed and press **Save**. Saved lines teach the engine your letter and word spacing and add more character samples.
 
-The **Accuracy** tab shows, per character, how many samples held out of training were recognized. Characters need at least 5 samples to be checked. **Train weak characters** asks for 5 more samples of each of the worst ones.
+The **Accuracy** tab shows, per character, how many samples held out of training were recognized, how many samples came from deliberate training, practice lines and everyday use, and marks characters learned only from use. Characters need at least 5 samples from any source to be checked; the rest are listed as not enough samples yet. **Train weak characters** asks for 5 more samples of each of the worst ones, including those learned only from use.
 
 If the engine is selected before it has been trained, recognition fails with a message and a button that opens the training panel.
 

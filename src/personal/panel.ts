@@ -8,6 +8,7 @@ import { recognizeInk } from './decode';
 import { commonAccuracy, readyToSwitch } from './learn';
 import { usePersonalEngine } from './learner';
 import { panelBody } from './panelHtml';
+import { AccuracyEntry, accuracyReport, weakCharacters } from './report';
 import { pickSnippet, snippetsFromText } from './snippets';
 import { compactStrokes, newId } from './store';
 import { PersonalTrainer } from './trainer';
@@ -35,12 +36,8 @@ type WebviewMessage =
   | { type: 'practiceRecognize'; requestId: number; strokes: unknown }
   | { type: 'practiceSave'; text: string; strokes: unknown };
 
-export interface AccuracyRow {
-  char: string;
+export interface AccuracyRow extends AccuracyEntry {
   name: string;
-  samples: number;
-  correct: number;
-  total: number;
 }
 
 function samplesPerChar(): number {
@@ -267,15 +264,7 @@ export class TrainingPanel implements vscode.Disposable {
   }
 
   private accuracyRows(): AccuracyRow[] {
-    const counts = this.trainer.counts();
-    const perChar = this.trainer.model?.json.accuracy?.perChar ?? {};
-    return TRAINING_CHARS.filter((c) => counts.has(c)).map((char) => ({
-      char,
-      name: describeChar(char),
-      samples: counts.get(char) ?? 0,
-      correct: perChar[char]?.correct ?? 0,
-      total: perChar[char]?.total ?? 0,
-    }));
+    return accuracyReport(this.trainer.model?.json, this.trainer.counts()).map((e) => ({ ...e, name: describeChar(e.char) }));
   }
 
   private sendAccuracy(): void {
@@ -293,15 +282,17 @@ export class TrainingPanel implements vscode.Disposable {
     if (!this.trainer.model?.json.accuracy) {
       this.post({
         type: 'status',
-        message: 'No accuracy yet: train first. Characters need at least 5 samples to be checked.',
+        message: 'No accuracy yet: train first. Characters need at least 5 samples, from any source, to be checked.',
         error: false,
       });
       return;
     }
-    const weak = this.accuracyRows()
-      .filter((r) => r.total > 0 && r.correct / r.total < WEAK_THRESHOLD)
-      .sort((a, b) => a.correct / a.total - b.correct / b.total || b.total - a.total)
-      .slice(0, WEAK_LIMIT);
+    // Only characters the Characters tab can prompt for can be practised there.
+    const weak = weakCharacters(
+      this.accuracyRows().filter((r) => isTrainingChar(r.char)),
+      WEAK_THRESHOLD,
+      WEAK_LIMIT,
+    );
     if (weak.length === 0) {
       this.post({ type: 'status', message: 'No weak characters: every held-out sample was recognized.', error: false });
       return;

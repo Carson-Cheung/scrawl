@@ -5,7 +5,7 @@ import { augment, boxOf, Frame, mapTraces, Trace } from './ink';
 import { sampleDistance } from './knn';
 import { clamp, createRng, median, quantile, Rng, roundTo, shuffle, Slicer, uniform } from './math';
 import { Mlp, trainMlp } from './mlp';
-import { CharAccuracy, Geometry, MODEL_VERSION, ModelJson, PersonalModel } from './model';
+import { CharAccuracy, CharSources, Geometry, MODEL_VERSION, ModelJson, PersonalModel, SampleSource } from './model';
 import { internalGaps, splitByOverlap } from './segment';
 
 /** One character written in the training panel, with the guide lines it was written against. */
@@ -15,6 +15,8 @@ export interface LabeledInk {
   frame: Frame;
   /** How much the sample counts in training; 1 when absent. */
   weight?: number;
+  /** Where the sample came from; deliberate when absent. */
+  source?: SampleSource;
 }
 
 /** A practice line, or a line learned from everyday writing, and the text it says. */
@@ -355,7 +357,7 @@ export async function trainPersonalModel(
     let took = false;
     for (const c of split.chars) {
       if (takeUse(c.char)) {
-        bootstrap.push({ char: c.char, strokes: c.traces, frame: split.frame, weight: line.weight ?? 1 });
+        bootstrap.push({ char: c.char, strokes: c.traces, frame: split.frame, weight: line.weight ?? 1, source: 'use' });
         took = true;
       }
     }
@@ -386,6 +388,13 @@ export async function trainPersonalModel(
 
   const samplesPerChar: Record<string, number> = {};
   base.forEach((s) => (samplesPerChar[s.char] = (samplesPerChar[s.char] ?? 0) + 1));
+  // Filled in again below once aligned lines add samples; the model objects share it.
+  const sourcesPerChar: Record<string, CharSources> = {};
+  const countSource = (s: LabeledInk): void => {
+    const entry = (sourcesPerChar[s.char] ??= { deliberate: 0, practice: 0, use: 0 });
+    entry[s.source ?? 'deliberate']++;
+  };
+  base.forEach(countSource);
   let useCharCount = bootstrap.length;
   const assemble = (part: Classifier, accuracy?: ModelJson['accuracy']): ModelJson => ({
     version: MODEL_VERSION,
@@ -395,6 +404,7 @@ export async function trainPersonalModel(
     geometry,
     accuracy,
     samplesPerChar,
+    sourcesPerChar,
     sampleCount: base.length,
     practiceCount: deliberate.length,
     useLineCount,
@@ -428,7 +438,7 @@ export async function trainPersonalModel(
       letterGaps.push(...a.letterGaps);
       wordGaps.push(...a.wordGaps);
       if (!p.fromUse) {
-        a.chars.forEach((c) => extraPractice.push({ char: c.char, strokes: c.traces, frame: a.frame }));
+        a.chars.forEach((c) => extraPractice.push({ char: c.char, strokes: c.traces, frame: a.frame, source: 'practice' }));
         continue;
       }
       if (a.meanLogp < MIN_USE_ALIGNMENT_LOGP) {
@@ -437,7 +447,7 @@ export async function trainPersonalModel(
       let took = false;
       for (const c of a.chars) {
         if (takeUse(c.char)) {
-          extraUse.push({ char: c.char, strokes: c.traces, frame: a.frame, weight: p.weight ?? 1 });
+          extraUse.push({ char: c.char, strokes: c.traces, frame: a.frame, weight: p.weight ?? 1, source: 'use' });
           useCharCount++;
           took = true;
         }
@@ -454,14 +464,16 @@ export async function trainPersonalModel(
   }
 
   let trainOffset = aligner ? alignShare : 0;
-  if (extraUse.length > 0) {
-    // Include aligned everyday-use samples in held-out evaluation so readiness reflects real usage.
-    for (const s of extraUse) {
+  if (extraUse.length > 0 || extraPractice.length > 0) {
+    // Aligned samples join the held-out split so the report covers every character the model learned from, not only the deliberate ones.
+    for (const s of [...extraPractice, ...extraUse]) {
+      if (!classSet.has(s.char)) continue;
       samplesPerChar[s.char] = (samplesPerChar[s.char] ?? 0) + 1;
+      countSource(s);
     }
-    const { train: evalTrain, test: evalTest } = splitHeldOut([...base, ...extraUse], classes, rng);
+    const { train: evalTrain, test: evalTest } = splitHeldOut([...base, ...extraPractice, ...extraUse], classes, rng);
     if (evalTest.length > 0) {
-      const evalPart = await buildClassifier([...evalTrain, ...extraPractice], classes, rng, slicer, (f) =>
+      const evalPart = await buildClassifier(evalTrain, classes, rng, slicer, (f) =>
         report(trainOffset + f * 0.3, 'Measuring accuracy'),
       );
       trainOffset += 0.3;

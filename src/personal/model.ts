@@ -25,6 +25,11 @@ export interface CharAccuracy {
   total: number;
 }
 
+export type SampleSource = 'deliberate' | 'practice' | 'use';
+
+/** How many of a character's samples came from each source. */
+export type CharSources = Record<SampleSource, number>;
+
 export interface ModelJson {
   version: number;
   classes: string[];
@@ -47,6 +52,8 @@ export interface ModelJson {
   /** Accuracy on samples held out of training, when there were enough. */
   accuracy?: { heldOut: number; perChar: Record<string, CharAccuracy> };
   samplesPerChar: Record<string, number>;
+  /** Per character, samples by source; absent in models trained before it was recorded. */
+  sourcesPerChar?: Record<string, CharSources>;
   sampleCount: number;
   practiceCount: number;
   /** Lines learned from use that gave character samples in the last training. */

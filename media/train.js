@@ -160,22 +160,35 @@
   function renderAccuracy(message) {
     const body = document.querySelector('#acc tbody');
     body.textContent = '';
-    const rows = message.rows.slice().sort((a, b) => {
-      const ra = a.total ? a.correct / a.total : 2;
-      const rb = b.total ? b.correct / b.total : 2;
-      return ra - rb || a.samples - b.samples;
-    });
-    for (const r of rows) {
+    // Rows arrive sorted: evaluated characters worst first, then those without enough samples.
+    for (const r of message.rows) {
       const tr = document.createElement('tr');
-      const rate = r.total ? r.correct / r.total : null;
+      const rate = r.evaluated ? r.correct / r.total : null;
       if (rate !== null && rate < 0.9) {
         tr.className = 'weak';
+      } else if (rate === null) {
+        tr.className = 'unchecked';
       }
-      const cells = [r.char, r.name, String(r.samples), rate === null ? 'not checked' : Math.round(rate * 100) + '% (' + r.correct + '/' + r.total + ')'];
+      const parts = [];
+      if (r.deliberate) parts.push(r.deliberate + ' trained');
+      if (r.practice) parts.push(r.practice + ' from practice');
+      if (r.use) parts.push(r.use + ' from use');
+      const cells = [
+        r.char,
+        r.name,
+        r.samples + (parts.length ? ' (' + parts.join(', ') + ')' : ''),
+        rate === null ? 'not enough samples yet (' + r.samples + ')' : Math.round(rate * 100) + '% (' + r.correct + '/' + r.total + ')',
+      ];
       cells.forEach((text, i) => {
         const td = document.createElement('td');
         td.textContent = text;
         if (i === 0) td.className = 'glyph-cell';
+        if (i === 1 && r.useOnly) {
+          const badge = document.createElement('span');
+          badge.className = 'badge';
+          badge.textContent = 'from use';
+          td.appendChild(badge);
+        }
         tr.appendChild(td);
       });
       body.appendChild(tr);

@@ -54,9 +54,9 @@ export function panelBody(stylesheet: string): string {
       <button id="weak" type="button" class="primary">Train weak characters</button>
       <span id="overall"></span>
     </div>
-    <p class="hint">Accuracy on samples held out of training. Characters need at least 5 samples to be checked. Train weak characters asks for more samples of the worst ones.</p>
+    <p class="hint">Accuracy on samples held out of training. Characters need at least 5 samples, from any source, to be checked. Characters learned only from use are marked. Train weak characters asks for more samples of the worst ones, including those learned only from use.</p>
     <table id="acc">
-      <thead><tr><th>Char</th><th>Name</th><th>Samples</th><th>Held-out</th></tr></thead>
+      <thead><tr><th>Char</th><th>Name</th><th>Samples (by source)</th><th>Held-out</th></tr></thead>
       <tbody></tbody>
     </table>
   </section>
