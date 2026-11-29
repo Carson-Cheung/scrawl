@@ -151,3 +151,23 @@ button.primary:hover,
   padding: 6px 16px;
   border-top: 1px solid var(--vscode-panel-border, var(--vscode-editorWidget-border, transparent));
 }
+
+#suggest {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 12px 16px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--vscode-focusBorder);
+  border-radius: 4px;
+  background: var(--vscode-editorWidget-background, transparent);
+}
+
+#suggest[hidden] {
+  display: none;
+}
+
+#suggest p {
+  flex: 1;
+  margin: 0;
+}

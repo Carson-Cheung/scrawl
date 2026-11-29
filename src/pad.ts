@@ -4,6 +4,7 @@ import { CORRECTION_CONTEXT_LENGTH, correctCandidates, VocabularyCache } from '.
 import { ErrorReporter } from './errors';
 import { EditSpec, HistoryService } from './historyService';
 import { PAD_BODY, webviewHtml } from './html';
+import type { AppliedEdit, Drawing, UseLearner } from './personal/learner';
 import { finiteOr, PadHostMessage, PadKey, PadWebviewMessage, sanitizeStrokes } from './messages';
 import { RecognizerService, PRE_CONTEXT_LENGTH } from './recognizers';
 import { TURBO_ALTERNATIVES } from './turbo';
@@ -23,12 +24,15 @@ export class PadViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
   private abort: AbortController | undefined;
   private readonly vocabulary = new VocabularyCache();
   private readonly disposables: vscode.Disposable[] = [];
+  /** The drawing whose candidates are showing, to learn from once one is inserted. */
+  private drawing: Drawing | undefined;
 
   constructor(
     private readonly extensionUri: vscode.Uri,
     private readonly service: RecognizerService,
     private readonly errors: ErrorReporter,
     private readonly history: HistoryService,
+    private readonly learner?: UseLearner,
   ) {
     // Focusing the webview clears activeTextEditor, so remember the last real one.
     if (isEditable(vscode.window.activeTextEditor)) {
@@ -87,9 +91,17 @@ export class PadViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
       case 'recognize':
         await this.recognize(message);
         break;
-      case 'insert':
-        await this.replaceSelections(String(message.text ?? ''));
+      case 'insert': {
+        const text = String(message.text ?? '');
+        const drawing =
+          message.requestId !== undefined && this.drawing?.requestId === message.requestId ? this.drawing : undefined;
+        this.drawing = undefined;
+        const applied = await this.replaceSelections(text);
+        if (applied && drawing) {
+          this.learner?.capture(applied.document, applied.edits, drawing, text, false);
+        }
         break;
+      }
       case 'key':
         await this.pressKey(message.key);
         break;
@@ -100,7 +112,10 @@ export class PadViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
       case 'replaceInsert': {
         const document = this.target()?.document;
         if (document) {
-          const result = await this.history.replaceLast(document, String(message.from ?? ''), String(message.to ?? ''));
+          const from = String(message.from ?? '');
+          const to = String(message.to ?? '');
+          const replace = () => this.history.replaceLast(document, from, to);
+          const result = await (this.learner ? this.learner.swap(document, from, to, replace) : replace());
           this.post({ type: 'status', ...result });
         }
         break;
@@ -118,7 +133,11 @@ export class PadViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
     this.abort?.abort();
     const controller = new AbortController();
     this.abort = controller;
+    this.drawing = undefined;
+    this.learner?.noteActivity();
     try {
+      const engine = getConfig().engine;
+      const strokes = sanitizeStrokes(message.strokes);
       const editor = this.target();
       const document = editor?.document;
       const cursor = editor?.selection.start;
@@ -129,7 +148,7 @@ export class PadViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
             )
           : '';
       const recognized = await this.service.recognize(
-        sanitizeStrokes(message.strokes),
+        strokes,
         finiteOr(message.width, 0),
         finiteOr(message.height, 0),
         preContext,
@@ -151,8 +170,18 @@ export class PadViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
               ),
             )
           : recognized.slice(0, 8);
+      const drawing: Drawing = {
+        requestId: message.requestId,
+        strokes,
+        width: finiteOr(message.width, 0),
+        height: finiteOr(message.height, 0),
+        engine,
+        candidates,
+      };
       if (getConfig().turbo && candidates.length > 0) {
-        if (await this.replaceSelections(candidates[0])) {
+        const applied = await this.replaceSelections(candidates[0]);
+        if (applied) {
+          this.learner?.capture(applied.document, applied.edits, drawing, candidates[0], true);
           this.post({
             type: 'inserted',
             requestId: message.requestId,
@@ -162,6 +191,7 @@ export class PadViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
         }
         return;
       }
+      this.drawing = drawing;
       this.post({ type: 'candidates', requestId: message.requestId, candidates });
     } catch (err) {
       if (!controller.signal.aborted) {
@@ -178,26 +208,35 @@ export class PadViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
     return visible.find(isEditable);
   }
 
-  private async apply(plan: (editor: vscode.TextEditor) => EditSpec[]): Promise<boolean> {
+  /** Applies the planned edits; returns them in pre-edit offsets, or undefined when nothing was applied. */
+  private async apply(
+    plan: (editor: vscode.TextEditor) => EditSpec[],
+  ): Promise<{ document: vscode.TextDocument; edits: AppliedEdit[] } | undefined> {
     const editor = this.target();
     if (!editor) {
       this.post({ type: 'error', message: this.errors.report(new Error('Open a text file to insert into.')) });
-      return false;
+      return undefined;
     }
     try {
+      const document = editor.document;
       const edits = plan(editor);
-      const record = this.history.prepare(editor.document, edits);
+      const record = this.history.prepare(document, edits);
+      const applied = edits.map((e) => ({
+        offset: document.offsetAt(e.range.start),
+        length: document.offsetAt(e.range.end) - document.offsetAt(e.range.start),
+        text: e.text,
+      }));
       if (await editor.edit((builder) => edits.forEach((e) => builder.replace(e.range, e.text)))) {
         record();
-        return true;
+        return { document, edits: applied };
       }
     } catch (err) {
       this.post({ type: 'error', message: this.errors.report(err) });
     }
-    return false;
+    return undefined;
   }
 
-  private replaceSelections(text: string): Promise<boolean> {
+  private replaceSelections(text: string): Promise<{ document: vscode.TextDocument; edits: AppliedEdit[] } | undefined> {
     return this.apply((editor) => editor.selections.map((range) => ({ range, text })));
   }
 

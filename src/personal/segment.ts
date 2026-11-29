@@ -169,3 +169,98 @@ export function fitFrame(groups: readonly { box: Box; cls: number }[], stats: Mo
   const xHeight = clamp((a11 * r2 - a12 * r1) / det, 0.6 * xh, 1.6 * xh);
   return Number.isFinite(baseline) ? { baseline, xHeight } : prior;
 }
+
+/** Assumed character height in x-heights while nothing is known about the writer. */
+export const FREE_REL_HEIGHT = 1.3;
+/** Strokes closer than this (in x-heights) are taken as one character by the model-free split. */
+const OVERLAP_TOLERANCE = 0.1;
+
+/**
+ * The frame of a drawing when there is no trained model to ask: the same
+ * estimate recognition starts from, seeded with the drawing's own stroke
+ * heights instead of a learned size.
+ */
+export function freeFrame(strokes: readonly Trace[]): Frame | undefined {
+  const atoms = buildAtoms(strokes, Infinity);
+  const heights = atoms.map((a) => a.box.maxY - a.box.minY).filter((h) => h > 0);
+  if (heights.length === 0) {
+    return undefined;
+  }
+  let frame: Frame = { baseline: 0, xHeight: Math.max(1, median(heights) / FREE_REL_HEIGHT) };
+  for (let pass = 0; pass < 2; pass++) {
+    const g: Geometry = {
+      xHeightPx: frame.xHeight,
+      medianRelHeight: FREE_REL_HEIGHT,
+      joinGap: 0,
+      joinSoftness: 1,
+      spaceGap: 1,
+      spaceSoftness: 1,
+    };
+    frame = initialFrame(atoms, g);
+  }
+  return frame.xHeight > 0 && Number.isFinite(frame.baseline) ? frame : undefined;
+}
+
+export interface OverlapSplit {
+  frame: Frame;
+  chars: { char: string; traces: Trace[] }[];
+  letterGaps: number[];
+  wordGaps: number[];
+}
+
+/**
+ * Model-free reading of a labelled line: whole strokes are lumped by
+ * horizontal overlap, and if that gives exactly one lump per non-space
+ * character of the label, the lumps are taken as those characters. Joined-up
+ * writing or touching letters simply fail the count and are skipped.
+ */
+export function splitByOverlap(strokes: readonly Trace[], label: string): OverlapSplit | undefined {
+  const chars = [...label].filter((c) => !/\s/.test(c));
+  const usable = strokes.filter((t) => t.x.length > 0);
+  if (chars.length === 0 || usable.length < chars.length) {
+    return undefined;
+  }
+  const frame = freeFrame(usable);
+  if (!frame) {
+    return undefined;
+  }
+  const tolerance = OVERLAP_TOLERANCE * frame.xHeight;
+  const items = usable.map((t) => ({ t, box: boxOf([t]) })).sort((a, b) => a.box.minX - b.box.minX);
+  const lumps: { traces: Trace[]; box: Box }[] = [];
+  for (const item of items) {
+    const last = lumps[lumps.length - 1];
+    if (last && item.box.minX <= last.box.maxX + tolerance) {
+      last.traces.push(item.t);
+      last.box = unionBox([last.box, item.box]);
+    } else {
+      lumps.push({ traces: [item.t], box: item.box });
+    }
+  }
+  if (lumps.length !== chars.length) {
+    return undefined;
+  }
+  const spaceBefore: boolean[] = [];
+  let pending = false;
+  for (const ch of label) {
+    if (/\s/.test(ch)) {
+      pending = spaceBefore.length > 0;
+    } else {
+      spaceBefore.push(pending);
+      pending = false;
+    }
+  }
+  const letterGaps: number[] = [];
+  const wordGaps: number[] = [];
+  for (let j = 1; j < lumps.length; j++) {
+    const gap = (lumps[j].box.minX - lumps[j - 1].box.maxX) / frame.xHeight;
+    (spaceBefore[j] ? wordGaps : letterGaps).push(gap);
+  }
+  // Keep the writing order inside a character, as the decoder does.
+  const order = new Map(usable.map((t, i) => [t, i]));
+  return {
+    frame,
+    chars: lumps.map((l, j) => ({ char: chars[j], traces: [...l.traces].sort((a, b) => order.get(a)! - order.get(b)!) })),
+    letterGaps,
+    wordGaps,
+  };
+}

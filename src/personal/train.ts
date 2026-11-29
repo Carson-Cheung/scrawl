@@ -6,19 +6,25 @@ import { sampleDistance } from './knn';
 import { clamp, createRng, median, quantile, Rng, roundTo, shuffle, Slicer, uniform } from './math';
 import { Mlp, trainMlp } from './mlp';
 import { CharAccuracy, Geometry, MODEL_VERSION, ModelJson, PersonalModel } from './model';
-import { internalGaps } from './segment';
+import { internalGaps, splitByOverlap } from './segment';
 
 /** One character written in the training panel, with the guide lines it was written against. */
 export interface LabeledInk {
   char: string;
   strokes: Trace[];
   frame: Frame;
+  /** How much the sample counts in training; 1 when absent. */
+  weight?: number;
 }
 
-/** A practice line and the text it says. */
+/** A practice line, or a line learned from everyday writing, and the text it says. */
 export interface PracticeInk {
   text: string;
   strokes: Trace[];
+  /** Written during normal use rather than in the training panel. */
+  fromUse?: boolean;
+  /** How much the characters taken from the line count; 1 when absent. */
+  weight?: number;
 }
 
 export interface TrainOptions {
@@ -37,6 +43,16 @@ const MIN_SAMPLES_FOR_HELD_OUT = 5;
 const HELD_OUT_SHARE = 0.2;
 /** Practice alignments scoring worse than this are probably mislabelled or misaligned. */
 const MIN_ALIGNMENT_LOGP = -2.5;
+/**
+ * Lines learned from use were not written on request, and their text may be
+ * a machine guess, so only close alignments give character samples; looser
+ * ones still count for spacing.
+ */
+const MIN_USE_ALIGNMENT_LOGP = -1.5;
+/** Lines learned from use looked at per training run, newest first, to bound training time. */
+const MAX_USE_LINES_PER_RUN = 1000;
+/** Characters taken from lines learned from use, per character, so frequent letters don't swamp the rest. */
+const MAX_USE_SAMPLES_PER_CHAR = 60;
 /** Default gap between letters, in x-heights, until practice lines say otherwise. */
 const DEFAULT_LETTER_GAP = 0.3;
 
@@ -119,6 +135,7 @@ async function buildClassifier(
   const index = new Map(classes.map((c, i) => [c, i]));
   const variants: Float64Array[][] = [];
   const labels: number[] = [];
+  const weights: number[] = [];
   for (const s of samples) {
     const pool = [extractFeatures(s.strokes, s.frame)];
     for (let a = 0; a < AUGMENTED_COPIES; a++) {
@@ -127,6 +144,7 @@ async function buildClassifier(
     }
     variants.push(pool);
     labels.push(index.get(s.char) ?? 0);
+    weights.push(s.weight ?? 1);
     await slicer.tick();
   }
   if (count >= 2) {
@@ -140,6 +158,7 @@ async function buildClassifier(
       }
       variants.push(pool);
       labels.push(count);
+      weights.push(1);
     }
   }
   progress(0.15);
@@ -181,6 +200,7 @@ async function buildClassifier(
       epochs,
       rng,
       slicer,
+      weights,
       onEpoch: (e) => progress(0.15 + (0.8 * (e + 1)) / epochs),
     });
   }
@@ -188,13 +208,16 @@ async function buildClassifier(
   const prototypes: number[][] = [];
   const protoLabels: number[] = [];
   const byClass: Float64Array[][] = classes.map(() => []);
+  // Full-weight samples first, so prototypes come from the most trusted ink.
   shuffle(
     samples.map((_, i) => i),
     rng,
-  ).forEach((i) => {
-    const c = labels[i];
-    if (byClass[c].length < PROTOTYPES_PER_CLASS) byClass[c].push(variants[i][0]);
-  });
+  )
+    .sort((a, b) => weights[b] - weights[a])
+    .forEach((i) => {
+      const c = labels[i];
+      if (byClass[c].length < PROTOTYPES_PER_CLASS) byClass[c].push(variants[i][0]);
+    });
   const nearest: number[] = [];
   for (let c = 0; c < byClass.length; c++) {
     const list = byClass[c];
@@ -239,13 +262,28 @@ async function evaluate(model: PersonalModel, samples: readonly LabeledInk[], sl
   return result;
 }
 
+/** Nothing usable to train on: no character samples and no line that could be split into characters. */
+export class NoSamplesError extends Error {
+  constructor() {
+    super('There are no handwriting samples to train on.');
+  }
+}
+
+function nonSpaceChars(text: string): string[] {
+  return [...text].filter((c) => !/\s/.test(c));
+}
+
 /**
- * Trains the personal engine from character samples and practice lines.
+ * Trains the personal engine from character samples, practice lines and
+ * lines learned from everyday writing.
  *
- * When there are enough samples a share of each class is held out first to
- * measure per-character accuracy; that model also aligns the practice lines,
- * which yields letter and word gaps and extra character samples. The final
- * model is then trained on everything.
+ * Lines learned from use whose characters have no deliberate samples are
+ * split into characters without a model (one stroke cluster per character),
+ * which lets a first model grow from use alone. When there are enough
+ * samples a share of each class is held out to measure per-character
+ * accuracy; that model also aligns the remaining lines with their text, which
+ * yields letter and word gaps and extra character samples. The final model is
+ * then trained on everything.
  */
 export async function trainPersonalModel(
   samples: readonly LabeledInk[],
@@ -256,26 +294,66 @@ export async function trainPersonalModel(
   const slicer = new Slicer(options.sliceMs ?? 30, options.signal);
   const report = options.onProgress ?? (() => undefined);
   const clean = samples.filter((s) => s.char.length > 0 && s.frame.xHeight > 0 && s.strokes.some((t) => t.x.length > 0));
-  if (clean.length === 0) {
-    throw new Error('There are no handwriting samples to train on.');
+  const deliberate = practice.filter((p) => !p.fromUse);
+  const used = practice.filter((p) => p.fromUse).slice(0, MAX_USE_LINES_PER_RUN);
+
+  const useTaken = new Map<string, number>();
+  const takeUse = (char: string): boolean => {
+    const n = useTaken.get(char) ?? 0;
+    if (n >= MAX_USE_SAMPLES_PER_CHAR) return false;
+    useTaken.set(char, n + 1);
+    return true;
+  };
+  const letterGaps: number[] = [];
+  const wordGaps: number[] = [];
+  const known = new Set(clean.map((s) => s.char));
+  const bootstrap: LabeledInk[] = [];
+  const toAlign: PracticeInk[] = [...deliberate];
+  const unsplit: PracticeInk[] = [];
+  let useLineCount = 0;
+  for (const line of used) {
+    const chars = nonSpaceChars(line.text);
+    if (known.size > 0 && chars.every((c) => known.has(c))) {
+      toAlign.push(line);
+      continue;
+    }
+    const split = splitByOverlap(line.strokes, line.text);
+    await slicer.tick();
+    if (!split) {
+      unsplit.push(line);
+      continue;
+    }
+    useLineCount++;
+    letterGaps.push(...split.letterGaps);
+    wordGaps.push(...split.wordGaps);
+    for (const c of split.chars) {
+      if (takeUse(c.char)) bootstrap.push({ char: c.char, strokes: c.traces, frame: split.frame, weight: line.weight ?? 1 });
+    }
   }
-  const classes = sortClasses(clean.map((s) => s.char));
-  const stats = classStats(clean, classes);
-  const xHeightPx = median(clean.map((s) => s.frame.xHeight));
+
+  const base = [...clean, ...bootstrap];
+  if (base.length === 0) {
+    throw new NoSamplesError();
+  }
+  const classes = sortClasses(base.map((s) => s.char));
+  const classSet = new Set(classes);
+  toAlign.push(...unsplit.filter((line) => nonSpaceChars(line.text).every((c) => classSet.has(c))));
+  const stats = classStats(base, classes);
+  const xHeightPx = median(base.map((s) => s.frame.xHeight));
   const medianRelHeight = median(
-    clean.map((s) => {
+    base.map((s) => {
       const b = boxOf(s.strokes);
       return (b.maxY - b.minY) / s.frame.xHeight;
     }),
   );
-  const innerGaps = clean.filter((s) => s.strokes.length > 1).flatMap((s) => internalGaps(s.strokes, s.frame.xHeight));
-  let geometry = spacingGeometry(xHeightPx, medianRelHeight, innerGaps, [], []);
+  const innerGaps = base.filter((s) => s.strokes.length > 1).flatMap((s) => internalGaps(s.strokes, s.frame.xHeight));
+  let geometry = spacingGeometry(xHeightPx, medianRelHeight, innerGaps, letterGaps, wordGaps);
 
   const trainPart: LabeledInk[] = [];
   const testPart: LabeledInk[] = [];
   for (const c of classes) {
     const list = shuffle(
-      clean.filter((s) => s.char === c),
+      base.filter((s) => s.char === c),
       rng,
     );
     const held = list.length >= MIN_SAMPLES_FOR_HELD_OUT ? Math.max(1, Math.round(list.length * HELD_OUT_SHARE)) : 0;
@@ -284,7 +362,8 @@ export async function trainPersonalModel(
   }
 
   const samplesPerChar: Record<string, number> = {};
-  clean.forEach((s) => (samplesPerChar[s.char] = (samplesPerChar[s.char] ?? 0) + 1));
+  base.forEach((s) => (samplesPerChar[s.char] = (samplesPerChar[s.char] ?? 0) + 1));
+  let useCharCount = bootstrap.length;
   const assemble = (part: Classifier, accuracy?: ModelJson['accuracy']): ModelJson => ({
     version: MODEL_VERSION,
     classes,
@@ -293,8 +372,10 @@ export async function trainPersonalModel(
     geometry,
     accuracy,
     samplesPerChar,
-    sampleCount: clean.length,
-    practiceCount: practice.length,
+    sampleCount: base.length,
+    practiceCount: deliberate.length,
+    useLineCount,
+    useCharCount,
     trainedAt: new Date().toISOString(),
   });
 
@@ -315,16 +396,14 @@ export async function trainPersonalModel(
 
   let final: Classifier | undefined;
   const offset = 1 - finalShare;
-  if (!aligner && practice.length > 0) {
-    final = await buildClassifier(clean, classes, rng, slicer, (f) => report(offset + f * finalShare, 'Training'));
+  if (!aligner && toAlign.length > 0) {
+    final = await buildClassifier(base, classes, rng, slicer, (f) => report(offset + f * finalShare, 'Training'));
     aligner = new PersonalModel(assemble(final));
   }
 
   const extra: LabeledInk[] = [];
-  if (aligner && practice.length > 0) {
-    const letterGaps: number[] = [];
-    const wordGaps: number[] = [];
-    for (const p of practice) {
+  if (aligner && toAlign.length > 0) {
+    for (const p of toAlign) {
       const a = alignLabel(aligner, p.strokes, p.text);
       await slicer.tick();
       if (!a || a.meanLogp < MIN_ALIGNMENT_LOGP) {
@@ -332,13 +411,30 @@ export async function trainPersonalModel(
       }
       letterGaps.push(...a.letterGaps);
       wordGaps.push(...a.wordGaps);
-      a.chars.forEach((c) => extra.push({ char: c.char, strokes: c.traces, frame: a.frame }));
+      if (!p.fromUse) {
+        a.chars.forEach((c) => extra.push({ char: c.char, strokes: c.traces, frame: a.frame }));
+        continue;
+      }
+      if (a.meanLogp < MIN_USE_ALIGNMENT_LOGP) {
+        continue;
+      }
+      useLineCount++;
+      for (const c of a.chars) {
+        if (takeUse(c.char)) {
+          extra.push({ char: c.char, strokes: c.traces, frame: a.frame, weight: p.weight ?? 1 });
+          useCharCount++;
+        }
+      }
     }
     geometry = spacingGeometry(xHeightPx, medianRelHeight, innerGaps, letterGaps, wordGaps);
+    if (final && extra.length > 0) {
+      // The aligner was the final model; retrain with what the lines added.
+      final = undefined;
+    }
   }
 
   if (!final) {
-    final = await buildClassifier([...clean, ...extra], classes, rng, slicer, (f) => report(offset + f * finalShare, 'Training'));
+    final = await buildClassifier([...base, ...extra], classes, rng, slicer, (f) => report(offset + f * finalShare, 'Training'));
   }
   report(1, 'Done');
   return assemble(final, accuracy);

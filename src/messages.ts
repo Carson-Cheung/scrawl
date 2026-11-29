@@ -21,7 +21,8 @@ export type FileWebviewMessage =
       start: InkPoint;
       metrics: PlacementMetrics;
     }
-  | { type: 'insert'; text: string; line: number; column: number }
+  /** `requestId` is set when the text was accepted for a drawing, absent otherwise. */
+  | { type: 'insert'; text: string; line: number; column: number; requestId?: number }
   | { type: 'scroll'; line: number }
   | { type: 'undoInsert' }
   | { type: 'redoInsert' }
@@ -62,7 +63,8 @@ export type PadKey = 'space' | 'newline' | 'backspace';
 export type PadWebviewMessage =
   | { type: 'ready' }
   | { type: 'recognize'; requestId: number; strokes: Stroke[]; width: number; height: number }
-  | { type: 'insert'; text: string }
+  /** `requestId` is set when the text was accepted for a drawing; symbol buttons leave it out. */
+  | { type: 'insert'; text: string; requestId?: number }
   | { type: 'key'; key: PadKey }
   | { type: 'undoInsert' }
   | { type: 'redoInsert' }

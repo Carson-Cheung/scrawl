@@ -145,7 +145,7 @@
     if (!pending) {
       return;
     }
-    vscode.postMessage({ type: 'insert', text: value, line: pending.line, column: pending.column });
+    vscode.postMessage({ type: 'insert', text: value, line: pending.line, column: pending.column, requestId: pending.requestId });
     resetInk();
   }
 
@@ -155,7 +155,7 @@
     }
   }
 
-  function showChooser(candidates, line, column) {
+  function showChooser(candidates, line, column, forRequest) {
     chooser.textContent = '';
     const input = document.createElement('input');
     input.type = 'text';
@@ -165,7 +165,7 @@
     input.setAttribute('aria-label', 'Text to insert');
     input.value = candidates.length ? candidates[0] : '';
     chooser.appendChild(input);
-    pending = { candidates, line, column, bounds: ink.bounds(), input };
+    pending = { candidates, line, column, bounds: ink.bounds(), input, requestId: forRequest };
     if (candidates.length === 0) {
       const note = document.createElement('div');
       note.className = 'note';
@@ -451,7 +451,7 @@
       case 'candidates':
         if (message.requestId === requestId) {
           setStatus('');
-          showChooser(message.candidates, message.line, message.column);
+          showChooser(message.candidates, message.line, message.column, message.requestId);
         }
         break;
       case 'inserted':

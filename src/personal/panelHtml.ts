@@ -8,6 +8,10 @@ export function panelBody(stylesheet: string): string {
   <button type="button" role="tab" data-view="accuracy" aria-selected="false">Accuracy</button>
   <span id="training" role="status"></span>
 </div>
+<div id="suggest" hidden>
+  <p id="suggest-text"></p>
+  <button id="useEngine" type="button" class="primary">Use Personal Engine</button>
+</div>
 <main>
   <section id="view-chars" class="view">
     <div id="prompt">

@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { PersonalModel } from './model';
 import {
+  capUseLines,
   deleteModelFile,
   emptySampleFile,
   readModelFile,
@@ -8,16 +9,24 @@ import {
   SampleFile,
   StoredPractice,
   StoredSample,
+  StoredUseLine,
   toTrainingData,
   writeModelFile,
   writeSampleFile,
 } from './store';
-import { trainPersonalModel } from './train';
+import { NoSamplesError, trainPersonalModel } from './train';
 
 /** Quiet time after the last new sample before retraining starts. */
 const TRAIN_DELAY_MS = 5000;
 const SAVE_DELAY_MS = 1000;
 const DONE_MESSAGE_MS = 6000;
+
+export interface TrainOptions {
+  /** Started by learning from use: shown briefly in the status bar, failures stay quiet. */
+  background?: boolean;
+  /** Status bar text for a background run. */
+  label?: string;
+}
 
 export interface TrainingState {
   active: boolean;
@@ -79,8 +88,12 @@ export class PersonalTrainer implements vscode.Disposable {
     return this.file.practice;
   }
 
+  get useLines(): readonly StoredUseLine[] {
+    return this.file.useLines;
+  }
+
   get snapshot(): SampleFile {
-    return { ...this.file, samples: [...this.file.samples], practice: [...this.file.practice] };
+    return { ...this.file, samples: [...this.file.samples], practice: [...this.file.practice], useLines: [...this.file.useLines] };
   }
 
   counts(): Map<string, number> {
@@ -111,6 +124,19 @@ export class PersonalTrainer implements vscode.Disposable {
     this.onEdit();
   }
 
+  /** Stores a line learned from use, keeping the `max` most recent. Retraining is left to the caller's schedule. */
+  addUseLine(line: StoredUseLine, max: number): void {
+    this.assertWritable();
+    this.file.useLines = capUseLines([...this.file.useLines, line], max);
+    this.onEdit(false);
+  }
+
+  /** Deletes the lines learned from use and retrains on what is left. */
+  async clearUseLines(): Promise<void> {
+    await this.ready();
+    await this.replaceAll({ ...this.snapshot, useLines: [] });
+  }
+
   /** Replaces every sample (import or reset), saves at once and retrains. */
   async replaceAll(file: SampleFile): Promise<void> {
     await this.ready();
@@ -139,7 +165,7 @@ export class PersonalTrainer implements vscode.Disposable {
   }
 
   /** Trains on the current samples, cancelling a run that is still going. */
-  async trainNow(): Promise<void> {
+  async trainNow(options: TrainOptions = {}): Promise<void> {
     if (this.trainTimer) {
       clearTimeout(this.trainTimer);
       this.trainTimer = undefined;
@@ -148,7 +174,7 @@ export class PersonalTrainer implements vscode.Disposable {
     await this.running?.catch(() => undefined);
     const controller = new AbortController();
     this.abort = controller;
-    const run = this.train(controller.signal);
+    const run = this.train(controller.signal, options);
     this.running = run;
     await run;
   }
@@ -172,7 +198,7 @@ export class PersonalTrainer implements vscode.Disposable {
     }
   }
 
-  private onEdit(): void {
+  private onEdit(retrain = true): void {
     this.assertWritable();
     if (this.saveTimer) {
       clearTimeout(this.saveTimer);
@@ -182,12 +208,14 @@ export class PersonalTrainer implements vscode.Disposable {
       writeSampleFile(this.dir, this.file).catch((err) => this.showError(err));
     }, SAVE_DELAY_MS);
     this.changed.fire();
-    this.scheduleTraining();
+    if (retrain) {
+      this.scheduleTraining();
+    }
   }
 
-  private async train(signal: AbortSignal): Promise<void> {
+  private async train(signal: AbortSignal, options: TrainOptions): Promise<void> {
     await this.ready();
-    if (this.file.samples.length === 0) {
+    if (this.file.samples.length === 0 && this.file.useLines.length === 0) {
       await deleteModelFile(this.dir);
       this.current = undefined;
       this.trained.fire(undefined);
@@ -198,8 +226,11 @@ export class PersonalTrainer implements vscode.Disposable {
     if (this.hideTimer) {
       clearTimeout(this.hideTimer);
     }
+    const background = options.background === true;
     const show = (fraction: number, message: string) => {
-      this.status.text = `$(sync~spin) Scrawl: training handwriting ${Math.round(fraction * 100)}%`;
+      this.status.text = background
+        ? `$(sync~spin) Scrawl: ${options.label ?? 'learning'}`
+        : `$(sync~spin) Scrawl: training handwriting ${Math.round(fraction * 100)}%`;
       this.status.tooltip = message;
       this.status.show();
       this.progress.fire({ active: true, fraction, message });
@@ -213,10 +244,14 @@ export class PersonalTrainer implements vscode.Disposable {
       await writeModelFile(this.dir, json);
       this.current = new PersonalModel(json);
       const accuracy = json.accuracy ? ` (${Math.round(json.accuracy.heldOut * 100)}% on held-out samples)` : '';
-      this.status.text = `$(check) Scrawl: handwriting model ready${accuracy}`;
-      this.status.tooltip = `${json.sampleCount} samples, ${json.classes.length} characters`;
       this.progress.fire({ active: false, fraction: 1, message: `Trained on ${json.sampleCount} samples${accuracy}.` });
       this.trained.fire(this.current);
+      if (background) {
+        this.status.hide();
+        return;
+      }
+      this.status.text = `$(check) Scrawl: handwriting model ready${accuracy}`;
+      this.status.tooltip = `${json.sampleCount} samples, ${json.classes.length} characters`;
       this.hideTimer = setTimeout(() => this.status.hide(), DONE_MESSAGE_MS);
     } catch (err) {
       this.status.hide();
@@ -224,6 +259,10 @@ export class PersonalTrainer implements vscode.Disposable {
         return;
       }
       this.progress.fire({ active: false, fraction: 0, message: 'Training failed.' });
+      if (background || err instanceof NoSamplesError) {
+        // Lines learned from use often cannot train a model yet; that is expected, not an error.
+        return;
+      }
       this.showError(err);
     }
   }

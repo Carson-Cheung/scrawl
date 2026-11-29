@@ -49,6 +49,10 @@ export interface ModelJson {
   samplesPerChar: Record<string, number>;
   sampleCount: number;
   practiceCount: number;
+  /** Lines learned from use that gave character samples in the last training. */
+  useLineCount?: number;
+  /** Character samples taken from those lines. */
+  useCharCount?: number;
   trainedAt: string;
 }
 

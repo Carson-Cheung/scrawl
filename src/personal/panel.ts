@@ -2,8 +2,11 @@ import * as vscode from 'vscode';
 import { webviewHtml } from '../html';
 import { sanitizeStrokes } from '../messages';
 import { resolveLineHeight } from '../placement';
+import { getConfig } from '../config';
 import { describeChar, FocusItem, isTrainingChar, nextPrompt, TRAINING_CHARS } from './charset';
 import { recognizeInk } from './decode';
+import { commonAccuracy, readyToSwitch } from './learn';
+import { usePersonalEngine } from './learner';
 import { panelBody } from './panelHtml';
 import { pickSnippet, snippetsFromText } from './snippets';
 import { compactStrokes, newId } from './store';
@@ -27,6 +30,7 @@ type WebviewMessage =
   | { type: 'resume' }
   | { type: 'trainNow' }
   | { type: 'trainWeak' }
+  | { type: 'useEngine' }
   | { type: 'practiceNext' }
   | { type: 'practiceRecognize'; requestId: number; strokes: unknown }
   | { type: 'practiceSave'; text: string; strokes: unknown };
@@ -106,7 +110,13 @@ export class TrainingPanel implements vscode.Disposable {
         if (e) this.lastEditor = e;
       }),
       trainer.onDidProgress((state) => this.post({ type: 'training', ...state })),
-      trainer.onDidTrain(() => this.sendAccuracy()),
+      trainer.onDidTrain(() => {
+        this.sendAccuracy();
+        this.sendProgress();
+      }),
+      vscode.workspace.onDidChangeConfiguration((e) => {
+        if (e.affectsConfiguration('scrawl.engine')) this.sendAccuracy();
+      }),
       trainer.onDidChangeSamples(() => this.sendProgress()),
     );
   }
@@ -168,6 +178,10 @@ export class TrainingPanel implements vscode.Disposable {
         break;
       case 'trainWeak':
         this.trainWeak();
+        break;
+      case 'useEngine':
+        await usePersonalEngine();
+        void vscode.window.showInformationMessage('Scrawl: now using the personal engine.');
         break;
       case 'practiceNext':
         this.sendSnippet();
@@ -247,6 +261,8 @@ export class TrainingPanel implements vscode.Disposable {
       total: TRAINING_CHARS.length * target,
       samples: this.trainer.samples.length,
       practice: this.trainer.practice.length,
+      useLines: this.trainer.useLines.length,
+      useChars: this.trainer.model?.json.useCharCount ?? 0,
     });
   }
 
@@ -269,6 +285,7 @@ export class TrainingPanel implements vscode.Disposable {
       rows: this.accuracyRows(),
       heldOut: json?.accuracy?.heldOut ?? null,
       trainedAt: json?.trainedAt ?? null,
+      suggest: json && getConfig().engine !== 'personal' && readyToSwitch(json) ? Math.round((commonAccuracy(json) ?? 0) * 100) : null,
     });
   }
 

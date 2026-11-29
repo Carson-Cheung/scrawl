@@ -16,6 +16,7 @@
   let timer = 0;
   let requestId = 0;
   let current = [];
+  let currentRequest = 0;
 
   const setTurbo = ScrawlInk.setupTurbo(document.getElementById('turbo'), vscode);
   ScrawlInk.reportInputFocus(vscode);
@@ -47,6 +48,7 @@
 
   function hideCandidates() {
     current = [];
+    currentRequest = 0;
     candidatesEl.textContent = '';
     resultEl.value = '';
     resultRow.hidden = true;
@@ -84,7 +86,7 @@
     if (!value) {
       return;
     }
-    vscode.postMessage({ type: 'insert', text: value });
+    vscode.postMessage({ type: 'insert', text: value, requestId: currentRequest });
     resetInk();
   }
 
@@ -134,13 +136,14 @@
     return button;
   }
 
-  function showCandidates(candidates) {
+  function showCandidates(candidates, forRequest) {
     hideCandidates();
     if (!candidates.length) {
       setStatus('Nothing recognized');
       return;
     }
     current = candidates;
+    currentRequest = forRequest;
     resultEl.value = candidates[0];
     resultRow.hidden = false;
     for (const candidate of candidates) {
@@ -205,7 +208,7 @@
       case 'candidates':
         if (message.requestId === requestId) {
           setStatus('');
-          showCandidates(message.candidates);
+          showCandidates(message.candidates, message.requestId);
         }
         break;
       case 'inserted':

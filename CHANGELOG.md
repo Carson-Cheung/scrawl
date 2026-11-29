@@ -8,6 +8,11 @@
 - **Scrawl: Export Handwriting Samples**, **Scrawl: Import Handwriting Samples** and **Scrawl: Reset Personal Handwriting** manage the samples.
 - New setting `scrawl.personal.samplesPerChar`.
 - Recognition errors can carry a button, used to open training when the personal engine is not trained yet.
+- Learning from everyday use: drawings inserted from Write on File or the Quick Pad, with any engine, become training lines for the personal engine together with the text that was finally accepted (edits in the text box, the chosen candidate, or a Turbo alternative). Insertions undone or edited within about 10 seconds are dropped, and implausible drawings are skipped. Edited or chosen text counts fully, the unchanged first guess counts half.
+- The engine can now bootstrap from lines learned from use alone: lines whose strokes form one cluster per character give the first character samples, later lines are aligned with the trained model.
+- Background retraining after 25 new lines or 10 idle minutes, never while drawing, shown as "Scrawl: learning (N new)" in the status bar.
+- The training panel shows how many lines and characters were learned from use, and suggests switching to the personal engine once it reaches 90% on your most common characters; a one-time notification says the same.
+- New settings `scrawl.personal.learnFromUse` and `scrawl.personal.maxUseSamples`, and the command **Scrawl: Clear Learned-From-Use Samples**. The samples file moves to version 2; version 1 files are read as before. Export, import and reset include the lines learned from use.
 
 ## 0.5.0
 

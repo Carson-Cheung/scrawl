@@ -70,17 +70,32 @@ The **Accuracy** tab shows, per character, how many samples held out of training
 
 If the engine is selected before it has been trained, recognition fails with a message and a button that opens the training panel.
 
+### Learning from everyday use
+
+You don't have to sit through a training session. While you write with any engine (`google`, `windows` or `personal`), every drawing you insert in Write on File or the Quick Pad is kept together with the text you accepted for it, and the personal engine learns from it:
+
+- The text is what actually went into the file: the candidate you picked, your own edits in the text box, or what Turbo inserted. If you pick a Turbo alternative, the alternative is learned instead.
+- A sample is only kept once it has settled. If you undo the insertion, or edit inside the inserted text, within about 10 seconds, it is dropped. Symbol buttons, Space, Newline and Backspace in the Quick Pad are not drawings and are never kept, and neither are discarded drawings.
+- Drawings that would teach the wrong thing are skipped: text longer than 60 characters, more than 200 strokes, a stroke count that doesn't fit the length of the text, and the same drawing stored again within a minute.
+- Text you edited, or a candidate other than the first, counts fully in training. The engine's first guess accepted unchanged counts half, since it may be wrong without you noticing.
+- Each line is matched to its text to learn your letter and word spacing and to cut out extra character samples. Lines that don't match well enough give no character samples. Before there is any model, a line is used when its strokes fall into exactly one cluster per character, so the engine can learn from use alone, starting from nothing.
+- Retraining runs in the background after 25 new samples, or after 10 minutes without drawing when there are new ones, and never while you are drawing. The status bar shows "Scrawl: learning (N new)" while it runs.
+- The training panel shows how much was learned ("Learned from use: 312 lines, 1,904 characters"). Once the personal engine recognizes at least 90% of your 30 most common characters on held-out samples, the panel shows a card with a button to switch `scrawl.engine` to `personal`, and Scrawl suggests it once in a notification.
+
+The 3000 most recent lines are kept (`scrawl.personal.maxUseSamples`). Turn learning off with `scrawl.personal.learnFromUse`, and delete what was collected with **Scrawl: Clear Learned-From-Use Samples**.
+
 ### How it works
 
 The strokes are grouped into candidate characters by how much they overlap horizontally, with alternative groupings considered (and wide connected strokes cut at their valleys for joined-up letters). Each candidate is classified by a small neural network, plus a nearest-neighbour comparison while there are few samples, using its shape and its size and position relative to the baseline, which is what separates `,` from `'` and `c` from `C`. A beam search combines groupings, characters and spaces into the 8 best readings, which then go through the same code-aware correction as the other engines.
 
 ### Your samples
 
-Samples and the trained model are stored on your machine only, in VS Code's global storage for Scrawl (`personal/samples.json` and `personal/model.json`). Nothing is sent anywhere.
+Samples, lines learned from use and the trained model are stored on your machine only, in VS Code's global storage for Scrawl (`personal/samples.json` and `personal/model.json`). Nothing is sent anywhere.
 
-- **Scrawl: Export Handwriting Samples** saves your samples and practice lines to a JSON file, as a backup or to move them to another machine.
+- **Scrawl: Export Handwriting Samples** saves your samples, practice lines and lines learned from use to a JSON file, as a backup or to move them to another machine.
 - **Scrawl: Import Handwriting Samples** reads such a file and merges it with your samples or replaces them.
-- **Scrawl: Reset Personal Handwriting** deletes all samples and the model, after asking.
+- **Scrawl: Clear Learned-From-Use Samples** deletes only the lines learned from everyday writing, after asking, and retrains on the rest.
+- **Scrawl: Reset Personal Handwriting** deletes all samples, including the ones learned from use, and the model, after asking.
 
 ## Settings
 
@@ -88,6 +103,8 @@ Samples and the trained model are stored on your machine only, in VS Code's glob
 | --- | --- | --- |
 | `scrawl.engine` | `google` | `google`: accurate, needs internet, drawings are sent to Google. `windows`: offline, uses Windows handwriting recognition, Windows only. `personal`: offline, trained on your handwriting (see [Personal engine](#personal-engine)). |
 | `scrawl.personal.samplesPerChar` | `10` | How many samples of each character the personal training asks for. |
+| `scrawl.personal.learnFromUse` | `true` | Learn your handwriting from the drawings you insert with any engine. Samples stay on this machine. |
+| `scrawl.personal.maxUseSamples` | `3000` | How many drawings learned from use are kept, newest first. `0` stops collecting them. |
 | `scrawl.language` | `en` | Recognition language as a BCP-47 tag. |
 | `scrawl.recognizeDelay` | `800` | Pause in milliseconds after the last stroke before recognizing. |
 | `scrawl.turbo` | `false` | Turbo mode: insert the top candidate without asking. Replaces `scrawl.autoInsert`, which is still read when `scrawl.turbo` is not set. |
@@ -108,6 +125,8 @@ The `google` engine posts your strokes to `inputtools.google.com`, an undocument
 The `windows` engine runs locally through Windows handwriting recognition and sends nothing over the network.
 
 The `personal` engine runs inside the extension and sends nothing over the network. Your samples and model stay in VS Code's global storage on this machine.
+
+Learning from use (on by default) keeps the strokes of each drawing you insert and the text you accepted, whichever engine recognized it, in that same local storage. They are never uploaded; the `google` engine only ever receives what it already received to recognize the drawing. Turn it off with `scrawl.personal.learnFromUse`, delete what was collected with **Scrawl: Clear Learned-From-Use Samples**, or delete everything with **Scrawl: Reset Personal Handwriting**.
 
 ## Building from source
 

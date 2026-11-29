@@ -41,6 +41,10 @@
         "title": "Scrawl: Reset Personal Handwriting"
       },
       {
+        "command": "scrawl.clearUseSamples",
+        "title": "Scrawl: Clear Learned-From-Use Samples"
+      },
+      {
         "command": "scrawl.toggleTurbo",
         "title": "Scrawl: Toggle Turbo Mode"
       }
@@ -136,6 +140,18 @@
           "maximum": 50,
           "description": "How many samples of each character the personal handwriting training asks for."
         },
+        "scrawl.personal.learnFromUse": {
+          "type": "boolean",
+          "default": true,
+          "description": "Learn your handwriting while you write with any engine: each drawing you insert, with the text you accepted for it, becomes a training sample for the personal engine. Samples stay on this machine and are never sent anywhere. Clear them with 'Scrawl: Clear Learned-From-Use Samples'."
+        },
+        "scrawl.personal.maxUseSamples": {
+          "type": "number",
+          "default": 3000,
+          "minimum": 0,
+          "maximum": 20000,
+          "description": "How many drawings learned from use are kept; the oldest are dropped first. 0 stops collecting them."
+        },
         "scrawl.symbols": {
           "type": "array",
           "items": {
@@ -167,7 +183,7 @@
     "vscode:prepublish": "npm run build",
     "build": "tsc -p . --noEmit && esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --main-fields=module,main --outfile=dist/extension.js && node scripts/copy-wasm.js",
     "watch": "node scripts/copy-wasm.js && esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --main-fields=module,main --outfile=dist/extension.js --sourcemap --watch",
-    "test": "tsc -p . && node --test out/test/google.test.js out/test/placement.test.js out/test/correct.test.js out/test/history.test.js out/test/syntax.test.js out/test/turbo.test.js out/test/personal-features.test.js out/test/personal-segment.test.js out/test/personal-mlp.test.js out/test/personal-store.test.js out/test/personal-e2e.test.js",
+    "test": "tsc -p . && node --test out/test/google.test.js out/test/placement.test.js out/test/correct.test.js out/test/history.test.js out/test/syntax.test.js out/test/turbo.test.js out/test/personal-features.test.js out/test/personal-segment.test.js out/test/personal-mlp.test.js out/test/personal-store.test.js out/test/personal-e2e.test.js out/test/personal-learn.test.js out/test/personal-learn-train.test.js",
     "package": "vsce package --allow-missing-repository --no-dependencies"
   },
   "devDependencies": {

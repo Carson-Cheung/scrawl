@@ -91,6 +91,8 @@ export interface MlpTrainOptions {
   weightDecay?: number;
   rng?: Rng;
   slicer?: Slicer;
+  /** Per example, how much its error counts; 1 when absent. */
+  weights?: readonly number[];
   onEpoch?: (epoch: number, loss: number) => void;
 }
 
@@ -130,8 +132,12 @@ export async function trainMlp(mlp: Mlp, variants: Float64Array[][], labels: num
         const x = pool[Math.floor(rng() * pool.length)];
         const p = mlp.forward(x, h);
         const y = labels[idx];
-        lossSum -= Math.log(Math.max(p[y], 1e-12));
+        const w = options.weights?.[idx] ?? 1;
+        lossSum -= w * Math.log(Math.max(p[y], 1e-12));
         p[y] -= 1;
+        if (w !== 1) {
+          for (let k = 0; k < outDim; k++) p[k] *= w;
+        }
         dh.fill(0);
         for (let k = 0; k < outDim; k++) {
           const dz = p[k];

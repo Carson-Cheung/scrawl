@@ -244,13 +244,21 @@
         $('progress').textContent =
           'Samples: ' + m.done + ' of ' + m.total + ' (' + Math.round((100 * m.done) / Math.max(1, m.total)) + '%)' +
           (m.samples > m.done ? ', ' + m.samples + ' in all' : '') +
-          '. Practice lines: ' + m.practice + '.';
+          '. Practice lines: ' + m.practice + '.' +
+          (m.useLines > 0
+            ? ' Learned from use: ' + m.useLines.toLocaleString('en-US') + ' lines, ' + m.useChars.toLocaleString('en-US') + ' characters.'
+            : '');
         break;
       case 'training':
         $('training').textContent = m.active ? 'Training ' + Math.round(m.fraction * 100) + '%' : m.message;
         break;
       case 'accuracy':
         renderAccuracy(m);
+        $('suggest').hidden = m.suggest === null || m.suggest === undefined;
+        $('suggest-text').textContent =
+          m.suggest === null || m.suggest === undefined
+            ? ''
+            : 'The personal engine reads ' + m.suggest + '% of your most common characters correctly on held-out samples. Switch scrawl.engine to personal to use it.';
         break;
       case 'snippet':
         snippet = m.text;
@@ -297,6 +305,7 @@
   $('resume').addEventListener('click', () => vscode.postMessage({ type: 'resume' }));
   $('trainNow').addEventListener('click', () => vscode.postMessage({ type: 'trainNow' }));
   $('weak').addEventListener('click', () => vscode.postMessage({ type: 'trainWeak' }));
+  $('useEngine').addEventListener('click', () => vscode.postMessage({ type: 'useEngine' }));
   $('psave').addEventListener('click', savePractice);
   $('pclear').addEventListener('click', () => {
     clearTimeout(practiceTimer);

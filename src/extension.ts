@@ -13,8 +13,9 @@ export function activate(context: vscode.ExtensionContext): void {
   const errors = new ErrorReporter();
   const history = new HistoryService();
   const highlighter = new SyntaxHighlighter(context.extensionPath);
-  const files = new WriteOnFileManager(context, service, errors, history, highlighter);
-  const pad = new PadViewProvider(context.extensionUri, service, errors, history);
+  const personal = registerPersonalEngine(context);
+  const files = new WriteOnFileManager(context, service, errors, history, highlighter, personal.learner);
+  const pad = new PadViewProvider(context.extensionUri, service, errors, history, personal.learner);
 
   context.subscriptions.push(
     service,
@@ -22,7 +23,7 @@ export function activate(context: vscode.ExtensionContext): void {
     highlighter,
     files,
     pad,
-    registerPersonalEngine(context),
+    personal.disposable,
     vscode.window.registerWebviewViewProvider(PadViewProvider.viewType, pad, {
       webviewOptions: { retainContextWhenHidden: true },
     }),
