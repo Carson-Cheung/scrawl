@@ -273,6 +273,33 @@ function nonSpaceChars(text: string): string[] {
   return [...text].filter((c) => !/\s/.test(c));
 }
 
+function splitHeldOut(
+  samples: readonly LabeledInk[],
+  classes: readonly string[],
+  rng: Rng,
+): { train: LabeledInk[]; test: LabeledInk[] } {
+  const train: LabeledInk[] = [];
+  const test: LabeledInk[] = [];
+  for (const c of classes) {
+    const list = shuffle(
+      samples.filter((s) => s.char === c),
+      rng,
+    );
+    const held = list.length >= MIN_SAMPLES_FOR_HELD_OUT ? Math.max(1, Math.round(list.length * HELD_OUT_SHARE)) : 0;
+    test.push(...list.slice(0, held));
+    train.push(...list.slice(held));
+  }
+  return { train, test };
+}
+
+function summarizeAccuracy(perChar: Record<string, CharAccuracy>): ModelJson['accuracy'] {
+  const values = Object.values(perChar);
+  return {
+    heldOut: values.reduce((a, v) => a + v.correct, 0) / Math.max(1, values.reduce((a, v) => a + v.total, 0)),
+    perChar,
+  };
+}
+
 /**
  * Trains the personal engine from character samples, practice lines and
  * lines learned from everyday writing.
@@ -323,11 +350,17 @@ export async function trainPersonalModel(
       unsplit.push(line);
       continue;
     }
-    useLineCount++;
     letterGaps.push(...split.letterGaps);
     wordGaps.push(...split.wordGaps);
+    let took = false;
     for (const c of split.chars) {
-      if (takeUse(c.char)) bootstrap.push({ char: c.char, strokes: c.traces, frame: split.frame, weight: line.weight ?? 1 });
+      if (takeUse(c.char)) {
+        bootstrap.push({ char: c.char, strokes: c.traces, frame: split.frame, weight: line.weight ?? 1 });
+        took = true;
+      }
+    }
+    if (took) {
+      useLineCount++;
     }
   }
 
@@ -349,17 +382,7 @@ export async function trainPersonalModel(
   const innerGaps = base.filter((s) => s.strokes.length > 1).flatMap((s) => internalGaps(s.strokes, s.frame.xHeight));
   let geometry = spacingGeometry(xHeightPx, medianRelHeight, innerGaps, letterGaps, wordGaps);
 
-  const trainPart: LabeledInk[] = [];
-  const testPart: LabeledInk[] = [];
-  for (const c of classes) {
-    const list = shuffle(
-      base.filter((s) => s.char === c),
-      rng,
-    );
-    const held = list.length >= MIN_SAMPLES_FOR_HELD_OUT ? Math.max(1, Math.round(list.length * HELD_OUT_SHARE)) : 0;
-    testPart.push(...list.slice(0, held));
-    trainPart.push(...list.slice(held));
-  }
+  const { train: trainPart, test: testPart } = splitHeldOut(base, classes, rng);
 
   const samplesPerChar: Record<string, number> = {};
   base.forEach((s) => (samplesPerChar[s.char] = (samplesPerChar[s.char] ?? 0) + 1));
@@ -379,30 +402,23 @@ export async function trainPersonalModel(
     trainedAt: new Date().toISOString(),
   });
 
+  const hasToAlign = toAlign.length > 0;
   const evaluating = testPart.length > 0;
-  const finalShare = evaluating ? 0.5 : 1;
+  const alignShare = hasToAlign ? 0.35 : evaluating ? 0.5 : 1;
   let accuracy: ModelJson['accuracy'];
   let aligner: PersonalModel | undefined;
-  if (evaluating) {
-    const part = await buildClassifier(trainPart, classes, rng, slicer, (f) => report(f * (1 - finalShare), 'Measuring accuracy'));
-    aligner = new PersonalModel(assemble(part));
-    const perChar = await evaluate(aligner, testPart, slicer);
-    const values = Object.values(perChar);
-    accuracy = {
-      heldOut: values.reduce((a, v) => a + v.correct, 0) / Math.max(1, values.reduce((a, v) => a + v.total, 0)),
-      perChar,
-    };
-  }
-
   let final: Classifier | undefined;
-  const offset = 1 - finalShare;
-  if (!aligner && toAlign.length > 0) {
-    final = await buildClassifier(base, classes, rng, slicer, (f) => report(offset + f * finalShare, 'Training'));
+  if (evaluating) {
+    const part = await buildClassifier(trainPart, classes, rng, slicer, (f) => report(f * alignShare, 'Measuring accuracy'));
+    aligner = new PersonalModel(assemble(part));
+  } else if (hasToAlign) {
+    final = await buildClassifier(base, classes, rng, slicer, (f) => report(f * alignShare, 'Training'));
     aligner = new PersonalModel(assemble(final));
   }
 
-  const extra: LabeledInk[] = [];
-  if (aligner && toAlign.length > 0) {
+  const extraPractice: LabeledInk[] = [];
+  const extraUse: LabeledInk[] = [];
+  if (aligner && hasToAlign) {
     for (const p of toAlign) {
       const a = alignLabel(aligner, p.strokes, p.text);
       await slicer.tick();
@@ -412,29 +428,54 @@ export async function trainPersonalModel(
       letterGaps.push(...a.letterGaps);
       wordGaps.push(...a.wordGaps);
       if (!p.fromUse) {
-        a.chars.forEach((c) => extra.push({ char: c.char, strokes: c.traces, frame: a.frame }));
+        a.chars.forEach((c) => extraPractice.push({ char: c.char, strokes: c.traces, frame: a.frame }));
         continue;
       }
       if (a.meanLogp < MIN_USE_ALIGNMENT_LOGP) {
         continue;
       }
-      useLineCount++;
+      let took = false;
       for (const c of a.chars) {
         if (takeUse(c.char)) {
-          extra.push({ char: c.char, strokes: c.traces, frame: a.frame, weight: p.weight ?? 1 });
+          extraUse.push({ char: c.char, strokes: c.traces, frame: a.frame, weight: p.weight ?? 1 });
           useCharCount++;
+          took = true;
         }
+      }
+      if (took) {
+        useLineCount++;
       }
     }
     geometry = spacingGeometry(xHeightPx, medianRelHeight, innerGaps, letterGaps, wordGaps);
-    if (final && extra.length > 0) {
+    if (final && (extraPractice.length > 0 || extraUse.length > 0)) {
       // The aligner was the final model; retrain with what the lines added.
       final = undefined;
     }
   }
 
+  let trainOffset = aligner ? alignShare : 0;
+  if (extraUse.length > 0) {
+    // Include aligned everyday-use samples in held-out evaluation so readiness reflects real usage.
+    for (const s of extraUse) {
+      samplesPerChar[s.char] = (samplesPerChar[s.char] ?? 0) + 1;
+    }
+    const { train: evalTrain, test: evalTest } = splitHeldOut([...base, ...extraUse], classes, rng);
+    if (evalTest.length > 0) {
+      const evalPart = await buildClassifier([...evalTrain, ...extraPractice], classes, rng, slicer, (f) =>
+        report(trainOffset + f * 0.3, 'Measuring accuracy'),
+      );
+      trainOffset += 0.3;
+      accuracy = summarizeAccuracy(await evaluate(new PersonalModel(assemble(evalPart)), evalTest, slicer));
+    }
+  } else if (aligner && evaluating) {
+    accuracy = summarizeAccuracy(await evaluate(aligner, testPart, slicer));
+  }
+
   if (!final) {
-    final = await buildClassifier([...base, ...extra], classes, rng, slicer, (f) => report(offset + f * finalShare, 'Training'));
+    const extra = [...extraPractice, ...extraUse];
+    final = await buildClassifier([...base, ...extra], classes, rng, slicer, (f) =>
+      report(trainOffset + f * (1 - trainOffset), 'Training'),
+    );
   }
   report(1, 'Done');
   return assemble(final, accuracy);

@@ -166,12 +166,26 @@ export class UseTracker {
     );
     const target = candidates[candidates.length - 1];
     if (target && from) {
+      // Pause settling while the async document edit runs so the timer cannot fire mid-swap.
+      if (target.timer !== undefined) {
+        this.clock.clearTimeout(target.timer);
+        target.timer = undefined;
+      }
       target.swap = { from, to };
     }
   }
 
   endSwap(): void {
-    this.pending.forEach((p) => (p.swap = undefined));
+    const now = this.clock.now();
+    for (const p of this.pending.values()) {
+      if (!p.swap) {
+        continue;
+      }
+      p.swap = undefined;
+      if (p.timer === undefined) {
+        p.timer = this.clock.setTimeout(() => this.settle(p.id), Math.max(0, p.start + SETTLE_MS - now));
+      }
+    }
   }
 
   /** Follows a document edit; `changes` are in pre-change offsets. */
@@ -191,9 +205,15 @@ export class UseTracker {
     [...this.pending.values()].filter((p) => p.uri === uri).forEach((p) => this.drop(p.id));
   }
 
+  /** Cancels all pending captures without committing them, and clears repeat history. */
+  clear(): void {
+    [...this.pending.keys()].forEach((id) => this.drop(id));
+    this.recent.length = 0;
+  }
+
   /** Commits nothing that is still pending; for shutdown. */
   dispose(): void {
-    [...this.pending.keys()].forEach((id) => this.drop(id));
+    this.clear();
   }
 
   /** Shifts the entry's ranges; false when the change touched the inserted text in a way that voids it. */
@@ -230,6 +250,11 @@ export class UseTracker {
       p.capture.text = p.capture.text.slice(0, p.capture.text.length - from.length) + to;
       p.capture.label = 'user';
       p.swap = undefined;
+      if (p.timer !== undefined) {
+        this.clock.clearTimeout(p.timer);
+      }
+      p.start = this.clock.now();
+      p.timer = this.clock.setTimeout(() => this.settle(p.id), SETTLE_MS);
     }
     return true;
   }
@@ -237,7 +262,9 @@ export class UseTracker {
   private drop(id: number): void {
     const p = this.pending.get(id);
     if (p) {
-      this.clock.clearTimeout(p.timer);
+      if (p.timer !== undefined) {
+        this.clock.clearTimeout(p.timer);
+      }
       this.pending.delete(id);
     }
   }
@@ -291,6 +318,7 @@ export class RetrainScheduler {
   private waiting = 0;
   private lastSample = 0;
   private lastActivity = Number.NEGATIVE_INFINITY;
+  private drawing = false;
   private timer: unknown;
 
   constructor(
@@ -317,6 +345,28 @@ export class RetrainScheduler {
     }
   }
 
+  /** Marks whether a stroke is actively in progress; retraining never starts mid-stroke. */
+  setDrawing(active: boolean): void {
+    if (active) {
+      this.lastActivity = this.clock.now();
+    }
+    if (this.drawing === active) {
+      if (active && this.waiting > 0) {
+        this.reschedule();
+      }
+      return;
+    }
+    this.drawing = active;
+    if (this.waiting > 0) {
+      if (active) {
+        this.cancel();
+      } else {
+        this.lastActivity = this.clock.now();
+        this.reschedule();
+      }
+    }
+  }
+
   /** Samples were consumed some other way (for example a full retrain, or cleared). */
   reset(): void {
     this.waiting = 0;
@@ -327,9 +377,9 @@ export class RetrainScheduler {
     this.cancel();
   }
 
-  /** When training should start, or undefined when nothing is waiting. */
+  /** When training should start, or undefined when nothing is waiting or a stroke is active. */
   dueAt(): number | undefined {
-    if (this.waiting === 0) {
+    if (this.waiting === 0 || this.drawing) {
       return undefined;
     }
     const quietUntil = this.lastActivity + this.options.quietMs;

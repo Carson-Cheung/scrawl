@@ -61,6 +61,7 @@ export class PadViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
     view.webview.onDidReceiveMessage((m: PadWebviewMessage) => void this.onMessage(m), undefined, this.disposables);
     view.onDidDispose(() => {
       this.abort?.abort();
+      this.learner?.setDrawing(this, false);
       this.view = undefined;
     });
   }
@@ -71,6 +72,7 @@ export class PadViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
 
   dispose(): void {
     this.abort?.abort();
+    this.learner?.setDrawing(this, false);
     this.disposables.forEach((d) => d.dispose());
   }
 
@@ -93,9 +95,11 @@ export class PadViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
         break;
       case 'insert': {
         const text = String(message.text ?? '');
-        const drawing =
-          message.requestId !== undefined && this.drawing?.requestId === message.requestId ? this.drawing : undefined;
-        this.drawing = undefined;
+        let drawing: Drawing | undefined;
+        if (message.requestId !== undefined) {
+          drawing = this.drawing?.requestId === message.requestId ? this.drawing : undefined;
+          this.drawing = undefined;
+        }
         const applied = await this.replaceSelections(text);
         if (applied && drawing) {
           this.learner?.capture(applied.document, applied.edits, drawing, text, false);
@@ -125,6 +129,13 @@ export class PadViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
         break;
       case 'inputFocus':
         setInputFocusContext(message.focused === true);
+        break;
+      case 'activity':
+        if (typeof message.drawing === 'boolean') {
+          this.learner?.setDrawing(this, message.drawing);
+        } else {
+          this.learner?.noteActivity();
+        }
         break;
     }
   }

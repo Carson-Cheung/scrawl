@@ -155,9 +155,15 @@ export function parseSampleFile(value: unknown): SampleFile {
   return file;
 }
 
+/** Clamps `scrawl.personal.maxUseSamples` to 0..20000, falling back on non-finite values. */
+export function clampMaxUseLines(value: unknown): number {
+  const n = typeof value === 'number' && Number.isFinite(value) ? value : DEFAULT_MAX_USE_LINES;
+  return Math.min(20000, Math.max(0, Math.round(n)));
+}
+
 /** Keeps the `max` most recent lines learned from use. */
 export function capUseLines(lines: readonly StoredUseLine[], max: number): StoredUseLine[] {
-  const limit = Math.max(0, Math.floor(max));
+  const limit = Number.isFinite(max) ? Math.max(0, Math.floor(max)) : DEFAULT_MAX_USE_LINES;
   if (lines.length <= limit) {
     return [...lines];
   }

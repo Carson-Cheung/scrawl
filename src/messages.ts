@@ -29,7 +29,8 @@ export type FileWebviewMessage =
   | { type: 'newline' }
   | { type: 'replaceInsert'; from: string; to: string }
   | { type: 'toggleTurbo' }
-  | { type: 'inputFocus'; focused: boolean };
+  | { type: 'inputFocus'; focused: boolean }
+  | { type: 'activity'; drawing?: boolean };
 
 /** Token colors for the rendered lines: per line, flat [length, color, fontStyle] triples. */
 export interface SyntaxColors {
@@ -70,7 +71,8 @@ export type PadWebviewMessage =
   | { type: 'redoInsert' }
   | { type: 'replaceInsert'; from: string; to: string }
   | { type: 'toggleTurbo' }
-  | { type: 'inputFocus'; focused: boolean };
+  | { type: 'inputFocus'; focused: boolean }
+  | { type: 'activity'; drawing?: boolean };
 
 /** Messages sent to the Quick Pad webview. */
 export type PadHostMessage =

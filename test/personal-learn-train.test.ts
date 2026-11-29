@@ -4,6 +4,7 @@ import { recognizeInk } from '../src/personal/decode';
 import { createRng, Rng } from '../src/personal/math';
 import { PersonalModel } from '../src/personal/model';
 import { splitByOverlap } from '../src/personal/segment';
+import { readyToSwitch } from '../src/personal/learn';
 import { NoSamplesError, PracticeInk, trainPersonalModel } from '../src/personal/train';
 import { editDistance, SYNTH_CHARS, synthSamples, writeLine } from './personal-synth';
 
@@ -63,4 +64,25 @@ test('with a trained base, lines learned from use are aligned and add weighted s
   assert.ok(json.useLineCount && json.useLineCount >= 8, `aligned lines ${json.useLineCount}`);
   assert.ok(json.useCharCount && json.useCharCount >= 30, `chars ${json.useCharCount}`);
   assert.equal(json.sampleCount, 3 * SYNTH_CHARS.length);
+});
+
+test('everyday use pushes held-out evidence over the readiness threshold when deliberate samples are few', async () => {
+  const json = await trainPersonalModel(synthSamples(3, 5), useLines(80, 11, 1), { seed: 6 });
+  assert.ok(json.accuracy, 'held-out accuracy should be measured once aligned use samples join');
+  const totalChecked = Object.values(json.accuracy.perChar).reduce((n, v) => n + v.total, 0);
+  assert.ok(totalChecked >= 60, `expected at least 60 held-out checks, got ${totalChecked}`);
+  assert.equal(readyToSwitch(json), true);
+});
+
+test('useLineCount stops growing once per-character saturation is reached', async () => {
+  const rng = createRng(13);
+  const singleCharLines: PracticeInk[] = Array.from({ length: 75 }, () => ({
+    text: 'o',
+    strokes: writeLine('o', rng),
+    fromUse: true,
+    weight: 1,
+  }));
+  const json = await trainPersonalModel([], singleCharLines, { seed: 2 });
+  assert.equal(json.useCharCount, 60);
+  assert.equal(json.useLineCount, 60);
 });

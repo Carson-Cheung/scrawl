@@ -13,6 +13,7 @@ import {
   SETTLE_MS,
   SettledUse,
   thinStrokes,
+  TURBO_SWAP_MS,
   UseCapture,
   UseTracker,
 } from '../src/personal/learn';
@@ -20,6 +21,8 @@ import { createRng } from '../src/personal/math';
 import { Mlp, trainMlp } from '../src/personal/mlp';
 import {
   capUseLines,
+  clampMaxUseLines,
+  DEFAULT_MAX_USE_LINES,
   emptySampleFile,
   mergeSampleFiles,
   parseSampleFile,
@@ -342,4 +345,84 @@ test('switching is suggested only with enough held-out evidence on the common ch
   assert.ok(!readyToSwitch({ accuracy: { heldOut: 0.7, perChar }, samplesPerChar }));
   assert.equal(commonAccuracy({ accuracy: { heldOut: 1, perChar: { a: { correct: 5, total: 5 } } }, samplesPerChar: { a: 5 } }), undefined);
   assert.equal(readyToSwitch(undefined), false);
+});
+
+test('UseTracker.clear cancels pending captures and clears repeat history', () => {
+  const { clock, committed, t } = tracker();
+  const c = capture('foo');
+  t.begin('a', [{ offset: 0, length: 3 }], c);
+  assert.equal(t.size, 1);
+  t.clear();
+  assert.equal(t.size, 0);
+  clock.advance(SETTLE_MS * 2);
+  assert.equal(committed.length, 0);
+  // Repeat history was cleared too, so the same drawing can be captured again right away.
+  t.begin('a', [{ offset: 0, length: 3 }], c);
+  clock.advance(SETTLE_MS);
+  assert.equal(committed.length, 1);
+});
+
+test('Turbo swap near settle does not race and resets the undo window', () => {
+  const { clock, committed, t } = tracker();
+  t.begin('a', [{ offset: 0, length: 3 }], capture('5ad'), true);
+  clock.advance(TURBO_SWAP_MS - 1);
+  t.beginSwap('a', '5ad', 'Sad');
+  // Simulate async edit taking past the original SETTLE_MS deadline.
+  clock.advance(5);
+  assert.equal(committed.length, 0);
+  t.onDocumentChange('a', [{ offset: 0, length: 3, text: 'Sad' }]);
+  t.endSwap();
+  // Full SETTLE_MS undo window starts from the swap.
+  clock.advance(SETTLE_MS - 1);
+  assert.equal(committed.length, 0);
+  clock.advance(1);
+  assert.equal(committed.length, 1);
+  assert.equal(committed[0].text, 'Sad');
+  assert.equal(committed[0].label, 'user');
+
+  // An undo within the refreshed settle window after a late swap still drops it.
+  t.begin('a', [{ offset: 10, length: 3 }], capture('f00'), true);
+  clock.advance(TURBO_SWAP_MS - 1);
+  t.beginSwap('a', 'f00', 'foo');
+  t.onDocumentChange('a', [{ offset: 10, length: 3, text: 'foo' }]);
+  t.endSwap();
+  clock.advance(SETTLE_MS - 500);
+  t.onDocumentChange('a', [{ offset: 10, length: 3, text: '' }]);
+  clock.advance(SETTLE_MS);
+  assert.equal(committed.length, 1);
+
+  // A failed swap re-arms the settle timer for the remaining window.
+  t.begin('a', [{ offset: 20, length: 3 }], capture('bar'), true);
+  clock.advance(2000);
+  t.beginSwap('a', 'bar', 'baz');
+  t.endSwap();
+  clock.advance(SETTLE_MS - 2001);
+  assert.equal(committed.length, 1);
+  clock.advance(1);
+  assert.equal(committed.length, 2);
+  assert.equal(committed[1].text, 'bar');
+});
+
+test('retraining never starts while a stroke is actively in progress', () => {
+  const clock = new FakeClock();
+  const runs: number[] = [];
+  const s = new RetrainScheduler(clock, (n) => runs.push(n), { batch: 2, idleMs: 10_000, quietMs: 5000 });
+  s.setDrawing(true);
+  s.noteSample();
+  s.noteSample();
+  clock.advance(60_000);
+  assert.deepEqual(runs, []);
+  s.setDrawing(false);
+  clock.advance(4999);
+  assert.deepEqual(runs, []);
+  clock.advance(1);
+  assert.deepEqual(runs, [2]);
+});
+
+test('NaN and non-finite max use sample limits fall back to the default', () => {
+  assert.equal(clampMaxUseLines(Number.NaN), DEFAULT_MAX_USE_LINES);
+  assert.equal(clampMaxUseLines(Number.POSITIVE_INFINITY), DEFAULT_MAX_USE_LINES);
+  assert.equal(clampMaxUseLines(-5), 0);
+  assert.equal(clampMaxUseLines(50000), 20000);
+  assert.equal(capUseLines([useLine('a', 1), useLine('b', 2)], Number.NaN).length, 2);
 });

@@ -45,6 +45,18 @@
   );
   let toastBounds = null;
 
+  const ACTIVITY_THROTTLE_MS = 1000;
+  let lastActivity = 0;
+
+  function reportActivity(drawing, force) {
+    const now = Date.now();
+    if (!force && now - lastActivity < ACTIVITY_THROTTLE_MS) {
+      return;
+    }
+    lastActivity = now;
+    vscode.postMessage({ type: 'activity', drawing });
+  }
+
   const ink = ScrawlInk.createInk(document.getElementById('ink'), {
     toContent(e) {
       const rect = scroller.getBoundingClientRect();
@@ -60,10 +72,18 @@
       hideChooser();
       toast.hide();
       setStatus('');
+      reportActivity(true, true);
     },
     onStrokeEnd() {
+      reportActivity(false, true);
       schedule();
     },
+  });
+
+  inkCanvas.addEventListener('pointermove', () => {
+    if (ink.isDrawing()) {
+      reportActivity(true, false);
+    }
   });
 
   function setStatus(message, isError) {

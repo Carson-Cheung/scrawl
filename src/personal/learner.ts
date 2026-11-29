@@ -13,7 +13,7 @@ import {
   thinStrokes,
   UseTracker,
 } from './learn';
-import { compactStrokes, DEFAULT_MAX_USE_LINES, newId } from './store';
+import { clampMaxUseLines, compactStrokes, newId } from './store';
 import { PersonalTrainer } from './trainer';
 
 const SUGGESTED_KEY = 'scrawl.personalSwitchSuggested';
@@ -39,9 +39,9 @@ export function learnFromUseEnabled(): boolean {
   return vscode.workspace.getConfiguration('scrawl').get<boolean>('personal.learnFromUse') !== false;
 }
 
-function maxUseLines(): number {
-  const value = vscode.workspace.getConfiguration('scrawl').get<number>('personal.maxUseSamples') ?? DEFAULT_MAX_USE_LINES;
-  return Math.min(20000, Math.max(0, Math.round(value)));
+export function maxUseLines(): number {
+  const value = vscode.workspace.getConfiguration('scrawl').get<number>('personal.maxUseSamples');
+  return clampMaxUseLines(value);
 }
 
 /** Switches `scrawl.engine` to the personal engine in the user settings. */
@@ -57,7 +57,9 @@ export function usePersonalEngine(): Thenable<void> {
 export class UseLearner implements vscode.Disposable {
   private readonly tracker: UseTracker;
   private readonly scheduler: RetrainScheduler;
+  private readonly drawingSources = new Set<object>();
   private readonly disposables: vscode.Disposable[];
+  private generation = 0;
 
   constructor(
     private readonly trainer: PersonalTrainer,
@@ -80,6 +82,16 @@ export class UseLearner implements vscode.Disposable {
   /** The user is drawing; background training waits until they pause. */
   noteActivity(): void {
     this.scheduler.noteActivity();
+  }
+
+  /** Tracks whether `source` has a stroke actively in progress. */
+  setDrawing(source: object, active: boolean): void {
+    if (active) {
+      this.drawingSources.add(source);
+    } else {
+      this.drawingSources.delete(source);
+    }
+    this.scheduler.setDrawing(this.drawingSources.size > 0);
   }
 
   /**
@@ -118,12 +130,16 @@ export class UseLearner implements vscode.Disposable {
     }
   }
 
-  /** Forgets the waiting count after the learned lines were cleared. */
+  /** Cancels pending captures and forgets the waiting count after learned lines were cleared. */
   reset(): void {
+    this.generation++;
+    this.tracker.clear();
     this.scheduler.reset();
   }
 
   dispose(): void {
+    this.generation++;
+    this.drawingSources.clear();
     this.tracker.dispose();
     this.scheduler.dispose();
     this.disposables.forEach((d) => d.dispose());
@@ -133,8 +149,12 @@ export class UseLearner implements vscode.Disposable {
     if (!learnFromUseEnabled()) {
       return;
     }
+    const gen = this.generation;
     try {
       await this.trainer.ready();
+      if (gen !== this.generation) {
+        return;
+      }
       this.trainer.addUseLine(
         {
           id: newId(),

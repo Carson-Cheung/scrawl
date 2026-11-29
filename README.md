@@ -137,7 +137,7 @@ npm test
 npm run package
 ```
 
-`npm run package` writes `scrawl-0.5.0.vsix`. To debug, open the folder in VS Code and press F5 to start an Extension Development Host.
+`npm run package` writes `scrawl-0.6.0.vsix`. To debug, open the folder in VS Code and press F5 to start an Extension Development Host.
 
 ## License
 

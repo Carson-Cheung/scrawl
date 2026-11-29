@@ -153,6 +153,7 @@ class WriteOnFilePanel implements vscode.Disposable {
 
   private release(): void {
     this.abort?.abort();
+    this.learner?.setDrawing(this, false);
     if (this.renderTimer) {
       clearTimeout(this.renderTimer);
     }
@@ -231,6 +232,13 @@ class WriteOnFilePanel implements vscode.Disposable {
         break;
       case 'inputFocus':
         setInputFocusContext(message.focused === true);
+        break;
+      case 'activity':
+        if (typeof message.drawing === 'boolean') {
+          this.learner?.setDrawing(this, message.drawing);
+        } else {
+          this.learner?.noteActivity();
+        }
         break;
     }
   }

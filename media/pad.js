@@ -24,6 +24,18 @@
     vscode.postMessage({ type: 'replaceInsert', from, to }),
   );
 
+  const ACTIVITY_THROTTLE_MS = 1000;
+  let lastActivity = 0;
+
+  function reportActivity(drawing, force) {
+    const now = Date.now();
+    if (!force && now - lastActivity < ACTIVITY_THROTTLE_MS) {
+      return;
+    }
+    lastActivity = now;
+    vscode.postMessage({ type: 'activity', drawing });
+  }
+
   const ink = ScrawlInk.createInk(canvas, {
     toContent(e) {
       const rect = canvas.getBoundingClientRect();
@@ -35,10 +47,18 @@
       hideCandidates();
       toast.hide();
       setStatus('');
+      reportActivity(true, true);
     },
     onStrokeEnd() {
+      reportActivity(false, true);
       schedule();
     },
+  });
+
+  canvas.addEventListener('pointermove', () => {
+    if (ink.isDrawing()) {
+      reportActivity(true, false);
+    }
   });
 
   function setStatus(message, isError) {

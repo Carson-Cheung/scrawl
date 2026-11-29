@@ -170,11 +170,21 @@ export class PersonalTrainer implements vscode.Disposable {
       clearTimeout(this.trainTimer);
       this.trainTimer = undefined;
     }
-    this.abort?.abort();
-    await this.running?.catch(() => undefined);
+    while (this.running) {
+      this.abort?.abort();
+      await this.running.catch(() => undefined);
+    }
+    if (this.trainTimer) {
+      clearTimeout(this.trainTimer);
+      this.trainTimer = undefined;
+    }
     const controller = new AbortController();
     this.abort = controller;
-    const run = this.train(controller.signal, options);
+    const run = this.train(controller.signal, options).finally(() => {
+      if (this.running === run) {
+        this.running = undefined;
+      }
+    });
     this.running = run;
     await run;
   }
