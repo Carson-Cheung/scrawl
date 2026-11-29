@@ -2,7 +2,7 @@
   "name": "scrawl",
   "displayName": "Scrawl",
   "publisher": "scrawl",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Handwriting input for VS Code: write code with your mouse or pen.",
   "license": "MIT",
   "categories": [

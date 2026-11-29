@@ -1,7 +1,7 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { getConfig, getEditorFont } from './config';
-import { correctCandidates, VocabularyCache } from './correct';
+import { CORRECTION_CONTEXT_LENGTH, correctCandidates, VocabularyCache } from './correct';
 import { ErrorReporter } from './errors';
 import { HistoryService } from './historyService';
 import { WRITE_ON_FILE_BODY, webviewHtml } from './html';
@@ -195,7 +195,10 @@ class WriteOnFilePanel implements vscode.Disposable {
         return;
       }
       const vocab = this.vocabulary.get(this.document.uri.toString(), this.document.version, () => this.document.getText());
-      const candidates = correctCandidates(recognized, vocab).slice(0, 5);
+      const localContext = this.document.getText(
+        new vscode.Range(this.document.positionAt(Math.max(0, before - CORRECTION_CONTEXT_LENGTH)), position),
+      );
+      const candidates = correctCandidates(recognized, vocab, localContext).slice(0, 5);
       if (getConfig().autoInsert && candidates.length > 0) {
         await this.insert(candidates[0], place.line, place.column);
         this.post({ type: 'cleared', requestId });

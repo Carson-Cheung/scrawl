@@ -118,6 +118,105 @@ test('VocabularyCache rebuilds only when the version changes', () => {
   assert.equal(calls, 3);
 });
 
+const CASH_DOC = [
+  'cash(Cash, []) :-',
+  '    start(Cash).',
+  'cash(Cash, [sell(C, G)|S]) :-',
+  '    cash(OldC, S),',
+  '    price(G, M, P),',
+  '    Cash is OldC + P.',
+  'cash(Cash, [buy(C, G)|S]) :-',
+  '    cash(OldC, S),',
+  '    price(G, M, P),',
+  '    Cash is OldC - P.',
+  'cash(Cash, [upgrade(C)|S]) :-',
+  '    cash(',
+].join('\n');
+const MISREAD = ['old(.5).', 'old(_S).', 'old(_5).', 'old(_s).', 'cold(.5).'];
+
+test('reads punctuation and digits as the letters the document uses', () => {
+  const doc = buildVocabulary(CASH_DOC);
+  assert.equal(doc.commaSpace, true);
+  const out = correctCandidates(MISREAD, doc, CASH_DOC);
+  assert.equal(out[0], 'OldC, S),');
+  for (const original of MISREAD) {
+    assert.ok(out.includes(original), original);
+  }
+  assert.ok(out.length <= 8);
+});
+
+test('commas keep the recognized spacing when the document writes them tight', () => {
+  const tight = CASH_DOC.replace(/, /g, ',');
+  const doc = buildVocabulary(tight);
+  assert.equal(doc.commaSpace, false);
+  assert.equal(correctCandidates(MISREAD, doc, tight)[0], 'OldC,S),');
+});
+
+test('digit lookalikes inside a call are fixed with document context', () => {
+  assert.equal(correctCandidates(['cash(01dc,'], buildVocabulary(CASH_DOC), CASH_DOC)[0], 'cash(OldC,');
+});
+
+test('plain text with no document words stays first', () => {
+  const doc = buildVocabulary(CASH_DOC);
+  assert.equal(correctCandidates(['the quick brown fox', 'the quick brawn fox'], doc, CASH_DOC)[0], 'the quick brown fox');
+  assert.deepEqual(correctCandidates(['see you soon, I hope'], doc, CASH_DOC), ['see you soon, I hope']);
+});
+
+test('list brackets and the bar are recovered from letters and digits', () => {
+  const doc = buildVocabulary('len([], 0).\nlen([H|T], N) :- len(T, M), N is M + 1.\n');
+  assert.equal(correctCandidates(['LH1T]'], doc, 'len(')[0], '[H|T]');
+});
+
+test('lookalikes split across several words of an expression', () => {
+  const doc = buildVocabulary('foo(X, Y) :- X is Y + 1, bar(X).');
+  assert.equal(correctCandidates(['X i5 Y+l'], doc, 'foo(X, Y) :- ')[0], 'X is Y+1');
+});
+
+test('a letter read for an opening bracket is turned back', () => {
+  assert.equal(correctCandidates(['priceCG, M, P),'], buildVocabulary(CASH_DOC), '    cash(OldC, S),\n    ')[0], 'price(G, M, P),');
+});
+
+test('semicolon and colon swap back to the operator the document uses', () => {
+  assert.equal(correctCandidates(['cash(Cash, []) ;-'], buildVocabulary(CASH_DOC))[0], 'cash(Cash, []) :-');
+});
+
+test('a closing bracket read as J closes the bracket left open before it', () => {
+  const doc = buildVocabulary('X = [a, b, c].\nY = [d].');
+  assert.equal(correctCandidates(['cJ'], doc, 'Z = [a, b, ')[0], 'c]');
+});
+
+test('C-like code: letter O for zero and u for v', () => {
+  const doc = buildVocabulary('int n = 10;\nfor (int i = 0; i < n; i++) { sum += i; }\nint total = 0;\nreturn total;');
+  assert.equal(correctCandidates(['for (int i = O; i < n; i++)'], doc)[0], 'for (int i = 0; i < n; i++)');
+  assert.equal(correctCandidates(['retvrn tota1;'], doc)[0], 'return total;');
+});
+
+test('a standalone number is not turned into a one-letter name', () => {
+  assert.deepEqual(correctCandidates(['X = 5'], buildVocabulary('X = S, S = 3.')), ['X = 5']);
+});
+
+test('corrects five candidates against a 5k-word vocabulary in under 20 ms', () => {
+  const parts = ['get', 'set', 'item', 'list', 'count', 'total', 'price', 'cash', 'user', 'name', 'node', 'tree', 'value', 'index', 'buffer', 'state', 'read', 'write', 'parse', 'token'];
+  const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
+  const words: string[] = [];
+  for (let i = 0; words.length < 5000; i++) {
+    words.push(parts[i % 20] + cap(parts[Math.floor(i / 20) % 20]) + cap(parts[Math.floor(i / 400) % 20]) + (i >= 8000 ? i : ''));
+  }
+  const lines: string[] = [];
+  for (let i = 0; i < words.length; i += 3) {
+    lines.push(`    ${words[i]}(${words[i + 1] ?? 'X'}, ${words[i + 2] ?? 'Y'}),`);
+  }
+  const text = lines.join('\n') + '\n' + CASH_DOC;
+  const big = buildVocabulary(text);
+  assert.ok(big.size >= 5000);
+  correctCandidates(['getltem(Count,', 'priceTota1(X)'], big, CASH_DOC);
+  const start = performance.now();
+  const out = correctCandidates(MISREAD, big, CASH_DOC);
+  const elapsed = performance.now() - start;
+  assert.equal(out[0], 'OldC, S),');
+  assert.ok(elapsed < 20, `took ${elapsed}ms`);
+});
+
 test('handles a 5k-word vocabulary quickly', () => {
   const words = Array.from({ length: 5000 }, (_, i) => `ident${i}_name${(i * 7) % 13}`);
   const big = buildVocabulary(words.join(' '));

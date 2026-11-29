@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+
+- Correction rereads whole candidates, not just single words: punctuation and digits that the engine took for letters (or the reverse) are swapped back, so `old(.5).` can become `OldC, S),`.
+- Readings are ranked by document words, the file's own punctuation habits and the brackets still open before the insertion point.
+- Commas follow the file's spacing style in corrected candidates.
+
 ## 0.3.0
 
 - Ctrl+Z (Cmd+Z) works in the Write on File panel and the Quick Pad: it discards an open chooser, then removes ink strokes, and once the canvas is empty it undoes the last text Scrawl inserted into the document.

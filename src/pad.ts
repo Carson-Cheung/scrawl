@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { getConfig } from './config';
-import { correctCandidates, VocabularyCache } from './correct';
+import { CORRECTION_CONTEXT_LENGTH, correctCandidates, VocabularyCache } from './correct';
 import { ErrorReporter } from './errors';
 import { EditSpec, HistoryService } from './historyService';
 import { PAD_BODY, webviewHtml } from './html';
@@ -122,12 +122,19 @@ export class PadViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
       if (controller.signal.aborted) {
         return;
       }
-      const candidates = document
-        ? correctCandidates(
-            recognized,
-            this.vocabulary.get(document.uri.toString(), document.version, () => document.getText()),
-          )
-        : recognized.slice(0, 8);
+      const candidates =
+        document && cursor
+          ? correctCandidates(
+              recognized,
+              this.vocabulary.get(document.uri.toString(), document.version, () => document.getText()),
+              document.getText(
+                new vscode.Range(
+                  document.positionAt(Math.max(0, document.offsetAt(cursor) - CORRECTION_CONTEXT_LENGTH)),
+                  cursor,
+                ),
+              ),
+            )
+          : recognized.slice(0, 8);
       if (getConfig().autoInsert && candidates.length > 0) {
         await this.replaceSelections(candidates[0]);
         this.post({ type: 'cleared', requestId: message.requestId });

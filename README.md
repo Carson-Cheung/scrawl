@@ -48,7 +48,8 @@ An insertion is only undone or redone when the text at that spot is still exactl
 
 Handwriting engines are tuned for prose, so Scrawl adjusts what they return for code:
 
-- Words in the file you are writing into are collected, and recognized identifiers that nearly match one of them (wrong case, `0` for `O`, `1` for `l`, and similar lookalikes) are corrected. Corrected versions are listed before the engine's own candidates. A lone `l`, `I` or `1` between brackets is left as written.
+- Each candidate is reread with characters that engines confuse in code swapped in: `(` and `C`, `,` and `.`, `5` and `S`, `0` and `O`, `1`, `l`, `I` and `|`, `[` and `L`, `]` and `J`, `:` and `;`, and similar. Readings are scored by how many of their words appear in the file you are writing into (exact spelling counts most, wrong case or a near miss less), by how well their punctuation fits the rest of the file, and by whether their brackets match the ones left open before the insertion point. For example, `old(.5).` written after `cash(` becomes `OldC, S),` when the file uses `OldC` and `S`.
+- The best readings are listed before the engine's own candidates. Commas get a following space when the file mostly writes them that way. A lone `l`, `I` or `1` between brackets is left as written, and a number on its own is only turned into a letter with strong evidence. The text before the insertion point used for this stays on your machine.
 - The Google engine also receives the roughly 20 characters before the insertion point, and is asked for up to 10 candidates. The Windows engine ignores the context.
 
 ## Privacy
