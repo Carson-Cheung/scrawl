@@ -13,9 +13,9 @@ Draw on the copy with a mouse, pen or finger. After a short pause (`scrawl.recog
 - The text box at the top of the chooser holds the best candidate. Edit it if needed and press `Enter` to insert it.
 - Click a candidate to copy it into the text box, or press `1` to `5` (when the text box is not focused) to insert that candidate directly.
 - Click **Discard** or press `Esc` to throw the drawing away.
-- The toolbar has **Undo**, **Redo**, **Clear**, **Turbo** and zoom controls (**-**, percentage/reset to 100%, **+**). See [Undo and redo](#undo-and-redo) and [Turbo mode](#turbo-mode).
+- The toolbar has **Undo**, **Redo**, **Clear**, **Enter**, **Bksp**, **Turbo** and zoom controls (**-**, percentage/reset to 100%, **+**). See [Undo and redo](#undo-and-redo) and [Turbo mode](#turbo-mode).
 
-Write large; the text goes on the line centered vertically under your strokes, at the column of the left edge of the drawing, so you can write big and let the ink span across neighboring lines. The view opens zoomed in (`scrawl.writeZoom`, 150% by default, up to 400%) so writing comfortably is easier: zoom with the toolbar buttons, `Ctrl+=` / `Ctrl+-` / `Ctrl+0`, or `Ctrl+wheel`, pan around with the **Arrow** keys (`Shift+Arrow` for larger jumps), and the panel automatically scrolls to follow where you are writing. Vertical scrolling is synced between the editor and the panel, and the panel follows edits to the file.
+Write large; the text goes on the line centered vertically under your strokes, at the column of the left edge of the drawing, so you can write big and let the ink span across neighboring lines. The view opens zoomed in (`scrawl.writeZoom`, 150% by default, up to 400%) so writing comfortably is easier: zoom with the toolbar buttons, `Ctrl+=` / `Ctrl+-` / `Ctrl+0`, or `Ctrl+wheel`, and left-click or pen-drag to draw. Right-click hold-and-drag (or middle-click drag) pans the canvas, `Shift+wheel` or the **Arrow** keys (`Shift+Arrow` for larger jumps) scroll around, and hovering near any edge of the panel smoothly auto-scrolls after a short pause. Automatic stroke auto-scroll waits for `scrawl.recognizeDelay` before following your writing, vertical scrolling is synced between the editor and the panel, and the panel follows edits to the file.
 
 Where the text lands:
 
@@ -26,7 +26,9 @@ Where the text lands:
 
 The line breaks, indentation or space are part of the same insertion, so one `Ctrl+Z` removes them along with the text. Otherwise the candidate is inserted exactly as recognized.
 
-Press `Enter` in the panel (with no chooser open and nothing drawn) to start a new line right after the last text Scrawl inserted, with the same indentation. A faint caret in the panel marks that spot. Each `Enter` can be undone like an insertion.
+Single right-click places the cursor at any spot in the file, and double right-click inserts a new indented line there directly. You can also press `Enter` in the panel (with no chooser open and nothing drawn) or use the toolbar **Enter** and **Bksp** buttons to add an indented line or delete the character before the cursor; each counts as an edit you can undo.
+
+To delete existing text directly on the canvas, scribble back and forth horizontally or tightly up and down over the characters you want to remove. Scrawl deletes the covered range and shows a brief toast with an **Undo** button (`Ctrl+Z` also restores the deleted text).
 
 ### Quick Pad
 
@@ -101,7 +103,7 @@ Samples, lines learned from use and the trained model are stored on your machine
 
 | Setting | Default | Description |
 | --- | --- | --- |
-| `scrawl.engine` | `google` | `google`: accurate, needs internet, drawings are sent to Google. `windows`: offline, uses Windows handwriting recognition, Windows only. `personal`: offline, trained on your handwriting (see [Personal engine](#personal-engine)). |
+| `scrawl.engine` | `google` | `google`: accurate, needs internet, drawings are sent to Google. `windows`: offline, uses Windows handwriting recognition, Windows only. `personal`: offline, trained on your handwriting (see [Personal engine](#personal-engine)). `auto`: runs `personal`, `google`, and `windows` together and ranks combined suggestions by confidence and agreement. |
 | `scrawl.personal.samplesPerChar` | `10` | How many samples of each character the personal training asks for. |
 | `scrawl.personal.learnFromUse` | `true` | Learn your handwriting from the drawings you insert with any engine. Samples stay on this machine. |
 | `scrawl.personal.maxUseSamples` | `3000` | How many drawings learned from use are kept, newest first. `0` stops collecting them. |
@@ -115,9 +117,9 @@ Samples, lines learned from use and the trained model are stored on your machine
 
 Handwriting engines are tuned for prose, so Scrawl adjusts what they return for code:
 
-- Each candidate is reread with characters that engines confuse in code swapped in: `(` and `C`, `,` and `.`, `5` and `S`, `0` and `O`, `1`, `l`, `I` and `|`, `[` and `L`, `]` and `J`, `:` and `;`, and similar. Readings are scored by how many of their words appear in the file you are writing into (exact spelling counts most, wrong case or a near miss less), by how well their punctuation fits the rest of the file, and by whether their brackets match the ones left open before the insertion point. For example, `old(.5).` written after `cash(` becomes `OldC, S),` when the file uses `OldC` and `S`.
-- The best readings are listed before the engine's own candidates. Commas get a following space when the file mostly writes them that way. A lone `l`, `I` or `1` between brackets is left as written, and a number on its own is only turned into a letter with strong evidence. The text before the insertion point used for this stays on your machine.
-- The Google engine also receives the roughly 20 characters before the insertion point, and is asked for up to 10 candidates. The Windows engine ignores the context.
+- Each candidate is reread with characters that engines confuse in code swapped in: `(` and `C`, `,` and `.`, `5` and `S`, `0` and `O`, `1`, `l`, `I` and `|`, `[` and `L`, `]` and `J`, `:` and `;`, `<` and `>`, and similar. Readings are scored using text on both sides of the insertion point (pre-context and post-context), VS Code completion hints, operator-vs-letter rules for spaced operators and identifiers, personal-engine confidence scores, punctuation fit, and bracket matching. For example, `old(.5).` written after `cash(` becomes `OldC, S),` when the file uses `OldC` and `S`.
+- The best readings are listed before the engine's own candidates. Commas get a following space when the file mostly writes them that way. A lone `l`, `I` or `1` between brackets is left as written, and a number on its own is only turned into a letter with strong evidence. The text around the insertion point used for this stays on your machine.
+- The Google engine also receives the roughly 20 characters before the insertion point, and is asked for up to 10 candidates. The Windows engine ignores the context. The `auto` engine runs `personal`, `google`, and `windows` together and ranks candidates by confidence, reliability, and agreement.
 
 ## Privacy
 
@@ -126,6 +128,8 @@ The `google` engine posts your strokes to `inputtools.google.com`, an undocument
 The `windows` engine runs locally through Windows handwriting recognition and sends nothing over the network.
 
 The `personal` engine runs inside the extension and sends nothing over the network. Your samples and model stay in VS Code's global storage on this machine.
+
+The `auto` engine runs whichever engines are available, so strokes and surrounding context are sent to Google whenever `google` is included.
 
 Learning from use (on by default) keeps the strokes of each drawing you insert and the text you accepted, whichever engine recognized it, in that same local storage. They are never uploaded; the `google` engine only ever receives what it already received to recognize the drawing. Turn it off with `scrawl.personal.learnFromUse`, delete what was collected with **Scrawl: Clear Learned-From-Use Samples**, or delete everything with **Scrawl: Reset Personal Handwriting**.
 
@@ -139,6 +143,10 @@ npm run package
 ```
 
 `npm run package` writes `scrawl-0.6.0.vsix`. To debug, open the folder in VS Code and press F5 to start an Extension Development Host.
+
+## Credits
+
+This project was built with Gemini and Claude.
 
 ## License
 
